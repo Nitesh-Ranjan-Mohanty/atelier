@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { _electron } = require('playwright-core');
+const launchApp = require('./launch');
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ce-e2e-'));
@@ -19,11 +19,9 @@ const { _electron } = require('playwright-core');
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 
   const launch = async () => {
-    const app = await _electron.launch({
-      executablePath: require('electron'),
-      args: ['.', root, `--user-data-dir=${tmp}/data`],
-      cwd: path.join(__dirname, '..'),
-      env: { ...process.env, XDG_DATA_HOME: `${tmp}/xdg` }, // trash stays in the temp folder
+    const app = await launchApp({ 
+      args: [root, `--user-data-dir=${tmp}/data`],
+      env: { XDG_DATA_HOME: `${tmp}/xdg` }, // trash stays in the temp folder
     });
     const page = await app.firstWindow();
     page.on('pageerror', (e) => { console.error('page error:', e); process.exitCode = 1; });
@@ -33,6 +31,8 @@ const { _electron } = require('playwright-core');
   };
 
   let { app, page } = await launch();
+  await page.click('#trust-folder');
+  await page.waitForSelector('#trust', { state: 'hidden' });
   await page.click('#files li[data-path="main.js"]');
   await page.click('#files li[data-path="hello.js"]');
   await page.waitForSelector('#links path[data-link="main.js > hello.js"]', { state: 'attached' });
@@ -48,6 +48,35 @@ const { _electron } = require('playwright-core');
   await page.waitForTimeout(500);
   const bar = await page.evaluate(() => document.querySelector('webview').executeJavaScript('innerWidth - document.documentElement.clientWidth'));
   assert.strictEqual(bar, 10, 'preview scrollbar is thin');
+
+  // Focus on a card out of view pans the canvas instead of scrolling it out of line.
+  const lined = await page.evaluate(async () => {
+    const viewport = document.getElementById('viewport');
+    viewport.scrollLeft = 300;
+    await new Promise((ok) => setTimeout(ok, 200));
+    return viewport.scrollLeft;
+  });
+  assert.strictEqual(lined, 0);
+  await page.click('#tidy');
+
+  // A preview can be maximized and put back.
+  const preview = page.locator('.card', { has: page.locator('webview') });
+  const size = () => preview.evaluate((n) => [n.style.width, n.style.height]);
+  const small = await size();
+  await preview.locator('.maximize').click();
+  await page.waitForFunction(() => document.querySelector('webview').offsetWidth > 1000);
+  const gap = () => preview.evaluate((n) => {
+    const a = n.getBoundingClientRect();
+    const b = document.getElementById('viewport').getBoundingClientRect();
+    return Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top), Math.abs(a.right - b.right), Math.abs(a.bottom - b.bottom));
+  });
+  assert.ok((await gap()) < 1, 'maximized card fills the canvas');
+  await page.keyboard.press('Control+b');
+  await page.waitForTimeout(300);
+  assert.ok((await gap()) < 1, 'and still does after the sidebar is hidden');
+  await page.keyboard.press('Control+b');
+  await preview.locator('.maximize').click();
+  assert.deepStrictEqual(await size(), small);
 
   // Zoom out, then click the end of line 2: the caret must land there despite the CSS scale.
   await page.mouse.move(700, 500);
@@ -136,7 +165,7 @@ const { _electron } = require('playwright-core');
   await card.locator('.cm-line').first().click();
   await page.keyboard.press('End');
   await page.keyboard.type('y');
-  await card.locator('.tab-close .codicon-circle-filled').waitFor();
+  await card.locator('.file-close .codicon-circle-filled').waitFor();
   await page.keyboard.press('Control+s');
   await page.waitForFunction(() => document.getElementById('status').textContent === 'Saved crlf.go');
   assert.strictEqual(fs.readFileSync(path.join(root, 'crlf.go'), 'utf8'), 'package xy\r\n\r\nfunc f() {\r\n\treturn\r\n}\r\n', 'line endings kept');
@@ -172,10 +201,16 @@ const { _electron } = require('playwright-core');
   const cards = await page.locator('.card').count();
   const link = page.locator('.term:not([hidden]) .xterm-rows > div', { hasText: /^http.*from-shell/ }).first();
   const spot = await link.boundingBox();
-  await page.mouse.move(spot.x + 40, spot.y + spot.height / 2);
-  await page.waitForTimeout(300);
+  // The terminal finds links a moment after the pointer arrives.
+  for (let i = 0; i < 20 && !(await page.locator('.xterm-cursor-pointer').count()); i++) {
+    await page.mouse.move(spot.x + 40 + (i % 2), spot.y + spot.height / 2);
+    await page.waitForTimeout(200);
+  }
   await page.mouse.click(spot.x + 40, spot.y + spot.height / 2);
-  await page.waitForFunction((n) => document.querySelectorAll('.card').length === n + 1, cards);
+  await page.waitForFunction((n) => document.querySelectorAll('.card').length === n + 1, cards, { timeout: 5000 }).catch(async (e) => {
+    console.log('link', JSON.stringify({ spot, now: await link.boundingBox(), cards, have: await page.locator('.card').count(), pointer: await page.locator('.xterm-cursor-pointer').count(), rows: (await page.locator('.term:not([hidden]) .xterm-rows > div').allTextContents()).slice(0, 4), focus: await page.evaluate(() => document.hasFocus()) }));
+    throw e;
+  });
   await page.keyboard.press('Control+Backquote');
   await page.waitForSelector('#panel', { state: 'hidden' });
 
@@ -199,6 +234,22 @@ const { _electron } = require('playwright-core');
   await page.click('#toggle-open');
   assert.ok(await page.locator('#open-list').isHidden());
   await page.click('#toggle-open');
+
+  // Search inside files: results jump to the line, even in a file that is not open.
+  fs.writeFileSync(path.join(root, 'lib', 'haystack.js'), `${'// filler\n'.repeat(150)}const findMe = 1;\n`);
+  await page.keyboard.press('Control+Shift+F');
+  await page.keyboard.type('findme');
+  await page.waitForFunction(() => document.getElementById('summary').textContent === '1 match in 1 file');
+  await page.screenshot({ path: path.join(__dirname, '..', 'dist', 'search.png') });
+  await page.click('#results .match');
+  const found = page.locator('.card', { has: page.locator('.title[title="lib/haystack.js"]') });
+  await found.locator('footer .position', { hasText: 'Ln 151, Col 13 (6 selected)' }).waitFor();
+  assert.ok(await found.locator('.cm-line', { hasText: 'findMe' }).isVisible());
+  await page.click('#match-case');
+  await page.waitForFunction(() => document.getElementById('summary').textContent === 'No results');
+  await page.click('#match-case');
+  await page.screenshot({ path: path.join(__dirname, '..', 'dist', 'found.png') });
+  await page.click('#show-explorer');
 
   // A terminal card: move a running shell between panel and canvas, and select text while zoomed.
   await page.keyboard.press('Control+Backquote');
@@ -250,9 +301,9 @@ const { _electron } = require('playwright-core');
   await page.screenshot({ path: path.join(__dirname, '..', 'dist', 'explorer.png') });
   await page.keyboard.press('Escape');
 
-  page.once('dialog', (d) => d.accept());
   await row('lib').click({ button: 'right' });
   await page.click('#menu li:has-text("Move to trash")');
+  await page.click('dialog.confirm .yes');
   await page.waitForFunction(() => !document.querySelector('.title[title^="lib/"]'));
   assert.ok(!exists('lib') && fs.existsSync(`${tmp}/xdg/Trash`), 'folder moved to trash');
   await app.close();

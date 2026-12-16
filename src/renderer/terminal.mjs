@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { codicon } from './icons.mjs';
+import { popup, confirmBox } from './ask.mjs';
 
 const THEME = {
   background: '#181818', foreground: '#cccccc', cursor: '#cccccc', selectionBackground: '#264f78',
@@ -31,7 +32,7 @@ function unscale(e) {
 }
 for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'wheel']) window.addEventListener(type, unscale, true);
 
-export function createSessions({ api, onLink, report }) {
+export function createSessions({ api, onLink, report, settings, appKey, menu }) {
   const all = new Map(); // id -> session
   api.onTermData((id, data) => all.get(id)?.term.write(data));
   api.onTermExit((id) => {
@@ -43,11 +44,11 @@ export function createSessions({ api, onLink, report }) {
   });
 
   // Starts a shell shown inside parent; null if it could not start.
-  return async function start(parent) {
+  return async function start(parent, open) {
     const host = Object.assign(document.createElement('div'), { className: 'term' });
     parent.append(host);
     const term = new Terminal({
-      theme: THEME, fontSize: 13, cursorBlink: true, scrollback: 5000,
+      theme: THEME, fontSize: 13, cursorBlink: true, scrollback: settings()['terminal.scrollback'],
       fontFamily: '"Cascadia Code", Consolas, "DejaVu Sans Mono", monospace',
     });
     const fitter = new FitAddon();
@@ -61,27 +62,51 @@ export function createSessions({ api, onLink, report }) {
     let id;
     let name;
     try {
-      ({ id, name } = await api.termCreate(term.cols, term.rows));
+      ({ id, name } = await (open ?? api.termCreate)(term.cols, term.rows));
     } catch (err) {
       dispose();
-      report(`Could not start a terminal: ${err.message}`);
+      report(`Could not start a terminal: ${err.message.replace(/^.*?Error: /, '')}`);
       return null;
     }
     term.onData((data) => api.termWrite(id, data));
     term.onResize(({ cols, rows }) => api.termResize(id, cols, rows));
+    const copy = () => {
+      if (!term.hasSelection()) return false;
+      api.copyText(term.getSelection());
+      term.clearSelection();
+      return true;
+    };
+    const paste = () => api.readClipboard().then((text) => text && term.paste(text));
+    // As in Windows Terminal: Ctrl+C copies when text is selected and interrupts when not.
+    const clipboardAction = (e) => {
+      if (e.altKey || e.metaKey) return null;
+      const { code, ctrlKey: ctrl, shiftKey: shift } = e;
+      if (ctrl && code === 'KeyC' && (shift || term.hasSelection())) return copy;
+      if (ctrl && !shift && code === 'Insert') return copy;
+      if ((ctrl && code === 'KeyV') || (shift && !ctrl && code === 'Insert')) return paste;
+      return null;
+    };
     term.attachCustomKeyEventHandler((e) => {
-      if (e.ctrlKey && e.code === 'Backquote') return false; // left for the window: hide the panel
-      if (!e.ctrlKey || !e.shiftKey || (e.code !== 'KeyC' && e.code !== 'KeyV')) return true;
-      if (e.type === 'keydown') {
-        e.preventDefault();
-        if (e.code === 'KeyC') api.copyText(term.getSelection());
-        else api.readClipboard().then((text) => term.paste(text));
-      }
+      if (appKey(e)) return false; // left for the app
+      if (e.type !== 'keydown') return true;
+      const action = clipboardAction(e);
+      if (!action) return true;
+      e.preventDefault(); // or the browser would paste a second time
+      action();
       return false;
     });
+    host.addEventListener('contextmenu', (e) => popup(menu, e, [
+      term.hasSelection() && ['Copy', () => { copy(); term.focus(); }],
+      ['Paste', () => { paste(); term.focus(); }],
+      ['Select all', () => term.selectAll()],
+      ['Clear', () => { term.clear(); term.focus(); }],
+    ]));
 
     const session = {
-      title: `${name} ${id}`,
+      title: open ? name : `${name} ${id}`,
+      fleeting: !!open, // not started again with the app
+      // Asks first when a program is still running.
+      confirmKill: async () => !(await api.termBusy(id)) || confirmBox(`${name} ${id} is still running a program. Stop it?`, { ok: 'Stop', danger: true }),
       term,
       host,
       fit,
@@ -134,7 +159,12 @@ export function createTerminalPanel({ panel, tabs, body, start, onFloat, onShow 
     tab.append(codicon('terminal'), session.title, float, kill);
     tab.addEventListener('click', () => activate(session));
     float.addEventListener('click', (e) => { e.stopPropagation(); detach(session); onFloat(session); });
-    kill.addEventListener('click', (e) => { e.stopPropagation(); detach(session); session.kill(); });
+    kill.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!(await session.confirmKill())) return;
+      detach(session);
+      session.kill();
+    });
     tabs.append(tab);
     session.onExit = () => detach(session);
     terms.set(session, tab);

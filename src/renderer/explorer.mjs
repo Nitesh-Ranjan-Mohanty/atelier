@@ -1,6 +1,7 @@
 // The file tree. Folders load when expanded and only visible rows are in the DOM.
 
 import { codicon, fileIcon } from './icons.mjs';
+import { confirmBox } from './ask.mjs';
 
 const ROW = 22;
 const GIT = { M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', U: 'Untracked', I: 'Ignored', C: 'Conflict' };
@@ -35,6 +36,7 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
   let expanded = new Set();
   let status = {};
   let marked = new Set(); // folders that contain changes
+  let coverage = new Map(); // file or folder path -> { hit, total }, while live tests run
   let files = [];
   let rows = [];
   let selected = null;
@@ -151,6 +153,11 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     if (git) li.classList.add(`git-${git}`);
     li.append(label(row));
     if (row.found) li.append(el('small', { textContent: parentOf(row.path) }));
+    const run = coverage.get(row.path);
+    if (run) {
+      const percent = Math.floor((run.hit / run.total) * 100);
+      li.append(el('span', { className: `pct ${percent >= 80 ? 'high' : percent >= 50 ? 'medium' : 'low'}`, textContent: `${percent}%`, title: `${run.hit} of ${run.total} lines run by tests` }));
+    }
     if (git && git !== 'I') li.append(el('span', { className: 'badge', textContent: git, title: GIT[git] }));
     else if (isDir && marked.has(row.path)) li.append(el('span', { className: 'badge git-M', textContent: '•', title: 'Contains changes' }));
     li.addEventListener('click', () => activate(row));
@@ -178,6 +185,21 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
       if (y < list.scrollTop) list.scrollTop = y;
       else if (y + ROW > list.scrollTop + list.clientHeight) list.scrollTop = y + ROW - list.clientHeight;
     }
+    draw();
+  }
+
+  // Folders add up what is inside them.
+  function setCoverage(files) {
+    const next = new Map();
+    for (const [path, { hit, total }] of Object.entries(files)) {
+      if (!total) continue;
+      for (let p = path; p; p = parentOf(p)) {
+        const sum = next.get(p) ?? { hit: 0, total: 0 };
+        next.set(p, { hit: sum.hit + hit, total: sum.total + total });
+      }
+    }
+    if (JSON.stringify([...next]) === JSON.stringify([...coverage])) return;
+    coverage = next;
     draw();
   }
 
@@ -282,7 +304,7 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
   async function remove(row) {
     const unsaved = onRemoved(row.path, true);
     const extra = unsaved ? `\n\n${unsaved} open file(s) have unsaved changes that will be lost.` : '';
-    if (!confirm(`Move ${row.dir ? 'folder' : 'file'} "${row.path}" to the trash?${extra}`)) return;
+    if (!(await confirmBox(`Move ${row.dir ? 'folder' : 'file'} "${row.path}" to the trash?${extra}`, { ok: 'Move to trash', danger: true }))) return;
     try {
       await api.trash(row.path);
       onRemoved(row.path, false);
@@ -368,6 +390,7 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     reveal,
     draw,
     gitOf,
+    setCoverage,
     add,
     collapseAll: () => { expanded.clear(); build(); onChange(); },
     expanded: () => [...expanded],

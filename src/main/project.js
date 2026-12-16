@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { writeAtomic } = require('./store');
 
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'vendor', 'coverage', '.next', 'target']);
 const MAX_FILES = 50000;
@@ -40,7 +41,7 @@ async function entries(root, rel) {
   return found
     .filter((e) => e.name !== '.git')
     .map((e) => ({ name: e.name, path: rel ? `${rel}/${e.name}` : e.name, dir: e.isDirectory() }))
-    .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 async function create(root, rel, isDir) {
@@ -88,9 +89,10 @@ async function branch(root) {
   return git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).then((out) => out.trim(), () => '');
 }
 
-// All files, for searching. Honours .gitignore in a repository.
-async function list(root) {
+// All files, for searching. Honours .gitignore in a repository; useGit is off for untrusted folders.
+async function list(root, useGit = true) {
   try {
+    if (!useGit) return walk(root);
     const out = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
     return [...new Set(out.split('\0').filter(Boolean))].slice(0, MAX_FILES).sort();
   } catch {
@@ -135,7 +137,7 @@ async function write(root, rel, text, mtime) {
   const file = await resolve(root, rel);
   const stat = await fs.stat(file);
   if (mtime !== null && stat.mtimeMs !== mtime) return { conflict: true };
-  await fs.writeFile(file, text);
+  await writeAtomic(file, text, stat.mode);
   return { mtime: (await fs.stat(file)).mtimeMs };
 }
 

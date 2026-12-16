@@ -1,0 +1,48 @@
+/* The database window. */
+.db-body { flex: 1; min-height: 0; display: flex; border-top: 1px solid #2b2b2b; }
+.db-nav { display: flex; flex-direction: column; align-items: stretch; width: 210px; height: auto; flex: none; padding: 6px 0 0; gap: 6px; background: #181818; border: 0; border-right: 1px solid #2b2b2b; }
+.db-nav[hidden] { display: none; }
+.db-nav > input { margin: 0 8px; min-width: 0; }
+.db-tables { flex: 1; min-height: 0; overflow: auto; }
+.db-nav summary { padding: 4px 10px; font-size: 11px; font-weight: 600; color: #9d9d9d; cursor: pointer; }
+.db-nav .kube-entry { display: flex; align-items: center; gap: 6px; justify-content: flex-start; }
+.db-nav .kube-entry span { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.db-nav .kube-entry small { color: #8c8c8c; font-size: 10px; }
+.db-nav .kube-entry .codicon[class*='codicon-'] { font-size: 13px; }
+.db-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.db-main > .tool-bar input[type=search] { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+.db-main > .connect, .db-main > .tool-list, .db-main > .empty { overflow: auto; }
+.db-form { max-width: 440px; }
+.db-field { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; }
+.db-sql { height: 34%; min-height: 80px; flex: none; resize: vertical; overflow: hidden; border-bottom: 1px solid #2b2b2b; }
+.db-sql .cm-editor { height: 100%; }
+.db-out { flex: 1; min-height: 0; overflow: auto; }
+.db-out:focus-visible { outline: 1px solid #0078d4; outline-offset: -1px; }
+.db-error { margin: 12px; white-space: pre-wrap; user-select: text; }
+.tool .db-grid { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font: 12px "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace; }
+.tool .db-grid th { position: sticky; top: 0; z-index: 1; padding: 0; background: #252526; border-right: 1px solid #333; }
+.db-grid th button, .db-grid th span { display: block; width: 100%; height: 24px; padding: 0 8px; border-radius: 0; text-align: left; justify-content: flex-start; line-height: 24px; font-weight: 600; }
+.tool .db-grid td { max-width: 320px; height: 22px; padding: 0 8px; border-right: 1px solid #2b2b2b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; cursor: default; }
+.db-grid td.no { color: #6e7681; text-align: right; user-select: none; }
+.db-grid td:focus { outline: 1px solid #0078d4; outline-offset: -1px; }
+.db-grid td.null { color: #6e7681; font-style: italic; }
+.db-grid td.changed { background: #5a3b1d; }
+.db-grid tr.gone td { background: #4b1f22; text-decoration: line-through; }
+.db-grid tr.added td { background: #1f3d2a; }
+.tool .db-grid td:has(input) { min-width: 180px; overflow: visible; }
+.db-grid td:has(input + button) input { width: calc(100% - 48px); }
+.db-grid td input { width: 100%; min-width: 120px; height: 20px; padding: 0 4px; border-radius: 0; font: inherit; }
+.db-grid td button { display: inline-flex; width: auto; height: 18px; padding: 0 4px; margin-left: 4px; vertical-align: middle; font-size: 10px; }
+.db-grid td .follow { visibility: hidden; }
+.db-grid td:hover .follow, .db-grid td:focus-within .follow { visibility: visible; }
+.db-grid td .follow .codicon[class*='codicon-'] { font-size: 12px; }
+.db-structure { padding-bottom: 12px; }
+.db-structure h2 { margin: 14px 12px 6px; font-size: 13px; }
+.db-structure pre { margin: 0 12px; white-space: pre-wrap; font-size: 12px; user-select: text; }
+.db-plan, .db-plan ul { list-style: none; margin: 0; padding: 0 0 0 18px; }
+.db-plan li > div { padding: 3px 0; }
+.db-plan small { color: #9d9d9d; }
+.db-filter { display: block; }
+.db-cost { display: inline-block; height: 8px; margin-left: 8px; background: #3987e5; border-radius: 0 4px 4px 0; }
+dialog.confirm p { white-space: pre-wrap; max-height: 45vh; overflow: auto; }
+.db-sql .cm-completionIcon { display: none; }

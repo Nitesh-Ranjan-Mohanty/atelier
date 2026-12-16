@@ -2,21 +2,35 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
-  <title>Canvas Editor</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>Atelier</title>
   <link rel="stylesheet" href="../../dist/codicon.css">
   <link rel="stylesheet" href="../../dist/xterm.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="db.css">
+  <link rel="stylesheet" href="livetests.css">
 </head>
 <body>
+  <header id="titlebar">
+    <span id="window-title">Atelier</span>
+    <button id="win-minimize" title="Minimize"><i class="codicon codicon-chrome-minimize"></i></button>
+    <button id="win-maximize" title="Maximize window"><i class="codicon codicon-chrome-maximize"></i></button>
+    <button id="win-close" title="Close window"><i class="codicon codicon-chrome-close"></i></button>
+  </header>
   <div id="workbench">
     <div id="activity">
       <button id="show-explorer" class="active" title="Explorer"><i class="codicon codicon-files"></i></button>
-      <button id="show-find" title="Find file (Ctrl+P)"><i class="codicon codicon-search"></i></button>
+      <button id="show-search" title="Search in files (Ctrl+Shift+F)"><i class="codicon codicon-search"></i></button>
+      <button id="show-scm" title="Source control (Ctrl+Shift+G)"><i class="codicon codicon-source-control"></i><span id="scm-badge" hidden></span></button>
+      <button id="show-tests" title="Live tests (Ctrl+Shift+T)"><i class="codicon codicon-beaker"></i><span id="tests-badge" hidden></span></button>
       <button id="show-terminal" title="Terminal (Ctrl+`)"><i class="codicon codicon-terminal"></i></button>
+      <button id="show-kube" title="Kubernetes (Ctrl+Shift+K)"><i class="codicon codicon-symbol-constructor"></i></button>
+      <button id="show-db" title="Database (Ctrl+Shift+D)"><i class="codicon codicon-database"></i></button>
+      <button id="open-settings" title="Settings (Ctrl+,)"><i class="codicon codicon-settings-gear"></i></button>
       <button id="open" title="Open folder"><i class="codicon codicon-folder-opened"></i></button>
     </div>
     <aside>
+      <div id="explorer-view" class="view">
       <h1>Explorer</h1>
       <div id="find">
         <i class="codicon codicon-search"></i>
@@ -34,16 +48,120 @@
         <button id="collapse" title="Collapse all folders"><i class="codicon codicon-collapse-all"></i></button>
       </div>
       <ul id="files" role="tree" tabindex="0" aria-label="Files"></ul>
+      </div>
+      <div id="search-view" class="view" hidden>
+        <h1>Search</h1>
+        <div class="search-field">
+          <input id="query" placeholder="Search" spellcheck="false" aria-label="Search in files">
+          <button id="match-case" title="Match case" aria-pressed="false"><i class="codicon codicon-case-sensitive"></i></button>
+          <button id="whole-word" title="Match whole word" aria-pressed="false"><i class="codicon codicon-whole-word"></i></button>
+          <button id="use-regex" title="Use regular expression" aria-pressed="false"><i class="codicon codicon-regex"></i></button>
+        </div>
+        <div class="search-field">
+          <input id="include" placeholder="Files to include, e.g. src/**/*.ts" spellcheck="false" aria-label="Files to include">
+        </div>
+        <p id="summary" role="status"></p>
+        <ul id="results" aria-label="Search results"></ul>
+      </div>
+      <div id="scm-view" class="view" hidden>
+        <h1>Source control<button id="scm-float" title="Open on canvas"><i class="codicon codicon-multiple-windows"></i></button></h1>
+        <div id="git-bar">
+          <button id="switch-branch" title="Switch branch"><i class="codicon codicon-git-branch"></i><span id="branch-name"></span></button>
+          <button id="git-fetch" title="Fetch"><i class="codicon codicon-sync"></i></button>
+          <button id="git-pull" title="Pull (fast-forward only)"><i class="codicon codicon-arrow-down"></i><span id="behind"></span></button>
+          <button id="git-push" title="Push"><i class="codicon codicon-arrow-up"></i><span id="ahead"></span></button>
+          <button id="git-undo" title="Undo" hidden><i class="codicon codicon-discard"></i></button>
+          <button id="git-more" title="More git actions"><i class="codicon codicon-ellipsis"></i></button>
+        </div>
+        <div id="git-tools">
+          <button data-tool="graph" title="Commit graph"><i class="codicon codicon-type-hierarchy-sub"></i>Graph</button>
+          <button data-tool="compose" title="Split your changes into several commits"><i class="codicon codicon-layers"></i>Compose</button>
+          <button data-tool="compare" title="Compare branches, tags and commits"><i class="codicon codicon-compare-changes"></i>Compare</button>
+          <button data-tool="pulls" title="Pull requests"><i class="codicon codicon-git-pull-request"></i>Pulls</button>
+          <button data-tool="insights" title="Activity, contributors and most changed files"><i class="codicon codicon-graph-line"></i>Insights</button>
+        </div>
+        <div id="operation" hidden><span></span><button id="op-continue">Continue</button><button id="op-skip">Skip</button><button id="abort">Abort</button></div>
+        <div id="commit-box">
+          <textarea id="commit-message" rows="3" placeholder="Message (Ctrl+Enter to commit)" aria-label="Commit message"></textarea>
+          <button id="commit" disabled><i class="codicon codicon-check"></i><span>Commit</span></button>
+          <div><label><input id="amend" type="checkbox"> Amend last</label><button id="ai-message" class="text" title="Write the message from your changes"><i class="codicon codicon-sparkle"></i>Write message</button></div>
+        </div>
+        <p id="scm-summary" role="status"></p>
+        <div id="scm-sections">
+          <div class="scm-section" data-name="conflicts">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Merge conflicts</strong></button><span class="count"></span></div>
+            <ul aria-label="Merge conflicts"></ul>
+          </div>
+          <div class="scm-section" data-name="staged">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Staged changes</strong></button><button id="unstage-all" title="Unstage all"><i class="codicon codicon-remove"></i></button><span class="count"></span></div>
+            <ul aria-label="Staged changes"></ul>
+          </div>
+          <div class="scm-section" data-name="changes">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Changes</strong></button><button id="stage-all" title="Stage all"><i class="codicon codicon-add"></i></button><span class="count"></span></div>
+            <ul id="changes" aria-label="Changes"></ul>
+          </div>
+          <div class="scm-section" data-name="commits">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Commits</strong></button><span class="count"></span></div>
+            <input id="commit-filter" placeholder="Filter by message, author or id" aria-label="Filter commits" spellcheck="false">
+            <ul aria-label="Commits"></ul>
+          </div>
+          <div class="scm-section folded" data-name="file">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>File history</strong></button><small id="file-name"></small><span class="count"></span></div>
+            <ul aria-label="File history"></ul>
+          </div>
+          <div class="scm-section folded" data-name="branches">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Branches</strong></button><button id="branch-new" title="New branch"><i class="codicon codicon-add"></i></button><span class="count"></span></div>
+            <ul aria-label="Branches"></ul>
+          </div>
+          <div class="scm-section folded" data-name="worktrees">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Worktrees</strong></button><span class="count"></span></div>
+            <ul aria-label="Worktrees"></ul>
+          </div>
+          <div class="scm-section folded" data-name="stashes">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Stashes</strong></button><button id="stash-new" title="Stash all changes"><i class="codicon codicon-add"></i></button><span class="count"></span></div>
+            <ul aria-label="Stashes"></ul>
+          </div>
+          <div class="scm-section folded" data-name="tags">
+            <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Tags</strong></button><span class="count"></span></div>
+            <ul aria-label="Tags"></ul>
+          </div>
+        </div>
+      </div>
+      <div id="tests-view" class="view" hidden>
+        <h1>Live tests</h1>
+        <div id="tests-bar">
+          <button id="tests-start" class="primary"><i class="codicon codicon-play"></i><span>Start</span></button>
+          <button id="tests-all" title="Run all tests" hidden><i class="codicon codicon-run-all"></i></button>
+          <button id="tests-pause" title="Pause" aria-pressed="false" hidden><i class="codicon codicon-debug-pause"></i></button>
+          <button id="tests-failed" title="Show failures only" aria-pressed="false" hidden><i class="codicon codicon-filter"></i></button>
+        </div>
+        <p id="tests-summary" role="status"></p>
+        <ul id="tests-list" aria-label="Tests"></ul>
+      </div>
     </aside>
     <div id="splitter" title="Drag to resize"></div>
     <main>
+      <div id="trust" role="alert" hidden>
+        <i class="codicon codicon-shield"></i>
+        <span>Restricted mode: terminals, git and language servers are off until you trust this folder.</span>
+        <button id="trust-folder">Trust folder</button>
+      </div>
       <nav>
-        <span class="tab"><i class="codicon codicon-type-hierarchy-sub"></i> Canvas</span>
+        <span class="canvas-title"><i class="codicon codicon-type-hierarchy-sub"></i> Canvas</span>
         <button id="add-browser" title="New browser preview"><i class="codicon codicon-globe"></i></button>
+        <button id="follow" title="Follow changes made by agents and tools" aria-pressed="false"><i class="codicon codicon-eye"></i></button>
         <button id="add-terminal" title="New terminal on canvas"><i class="codicon codicon-terminal"></i></button>
         <button id="tidy" title="Tidy layout"><i class="codicon codicon-layout"></i></button>
         <button id="fit" title="Fit all cards"><i class="codicon codicon-screen-full"></i></button>
       </nav>
+      <div id="follow-bar" role="status" hidden>
+        <i class="codicon codicon-eye"></i>
+        <span id="follow-summary"></span>
+        <ul id="follow-files" aria-label="Changed files"></ul>
+        <button id="follow-keep">Keep all</button>
+        <button id="follow-undo">Undo all</button>
+        <button id="follow-stop">Stop following</button>
+      </div>
       <div id="viewport">
         <div id="world"><svg id="links"></svg></div>
         <p id="hint">Open a folder, then click files to place them.<br>Drag the background to pan, Ctrl + scroll to zoom.</p>
@@ -62,6 +180,7 @@
   </div>
   <footer>
     <span id="branch" hidden><i class="codicon codicon-source-control"></i> <span></span></span>
+    <button id="tests-status" title="Live tests" hidden></button>
     <span id="status" role="status"></span>
     <span id="zoom" title="Zoom">100%</span>
   </footer>
