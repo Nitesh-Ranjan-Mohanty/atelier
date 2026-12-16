@@ -1,0 +1,43 @@
+{
+  "name": "canvas-editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A code editor on an infinite canvas with a built-in browser",
+  "main": "src/main/main.js",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node build.js",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.js",
+    "e2e": "npm run build && node e2e/smoke.js"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-go": "^6.0.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@replit/codemirror-indentation-markers": "^6.5.3",
+    "@replit/codemirror-minimap": "^0.5.2",
+    "@uiw/codemirror-theme-vscode": "^4.25.14",
+    "@vscode/codicons": "^0.0.46-24",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
+    "codemirror": "^6.0.2",
+    "material-icon-theme": "^5.41.0",
+    "node-pty": "^1.1.0"
+  }
+}

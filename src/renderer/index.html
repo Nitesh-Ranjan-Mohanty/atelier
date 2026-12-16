@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Canvas Editor</title>
+  <link rel="stylesheet" href="../../dist/codicon.css">
+  <link rel="stylesheet" href="../../dist/xterm.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="workbench">
+    <div id="activity">
+      <button id="show-explorer" class="active" title="Explorer"><i class="codicon codicon-files"></i></button>
+      <button id="show-find" title="Find file (Ctrl+P)"><i class="codicon codicon-search"></i></button>
+      <button id="show-terminal" title="Terminal (Ctrl+`)"><i class="codicon codicon-terminal"></i></button>
+      <button id="open" title="Open folder"><i class="codicon codicon-folder-opened"></i></button>
+    </div>
+    <aside>
+      <h1>Explorer</h1>
+      <div id="find">
+        <i class="codicon codicon-search"></i>
+        <input id="filter" placeholder="Find file" spellcheck="false">
+      </div>
+      <div class="section">
+        <button id="toggle-open" class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Open editors</strong><span id="open-count">0</span></button>
+      </div>
+      <ul id="open-list" aria-label="Open editors"></ul>
+      <div id="bar">
+        <button id="toggle-tree" class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong id="folder">No folder open</strong></button>
+        <button id="new-file" title="New file"><i class="codicon codicon-new-file"></i></button>
+        <button id="new-dir" title="New folder"><i class="codicon codicon-new-folder"></i></button>
+        <button id="refresh" title="Refresh"><i class="codicon codicon-refresh"></i></button>
+        <button id="collapse" title="Collapse all folders"><i class="codicon codicon-collapse-all"></i></button>
+      </div>
+      <ul id="files" role="tree" tabindex="0" aria-label="Files"></ul>
+    </aside>
+    <div id="splitter" title="Drag to resize"></div>
+    <main>
+      <nav>
+        <span class="tab"><i class="codicon codicon-type-hierarchy-sub"></i> Canvas</span>
+        <button id="add-browser" title="New browser preview"><i class="codicon codicon-globe"></i></button>
+        <button id="add-terminal" title="New terminal on canvas"><i class="codicon codicon-terminal"></i></button>
+        <button id="tidy" title="Tidy layout"><i class="codicon codicon-layout"></i></button>
+        <button id="fit" title="Fit all cards"><i class="codicon codicon-screen-full"></i></button>
+      </nav>
+      <div id="viewport">
+        <div id="world"><svg id="links"></svg></div>
+        <p id="hint">Open a folder, then click files to place them.<br>Drag the background to pan, Ctrl + scroll to zoom.</p>
+      </div>
+      <section id="panel" hidden>
+        <div id="panel-splitter" title="Drag to resize"></div>
+        <header>
+          <span class="panel-title">Terminal</span>
+          <div id="term-tabs"></div>
+          <button id="term-new" title="New terminal"><i class="codicon codicon-add"></i></button>
+          <button id="term-hide" title="Hide panel (Ctrl+`)"><i class="codicon codicon-close"></i></button>
+        </header>
+        <div id="term-body"></div>
+      </section>
+    </main>
+  </div>
+  <footer>
+    <span id="branch" hidden><i class="codicon codicon-source-control"></i> <span></span></span>
+    <span id="status" role="status"></span>
+    <span id="zoom" title="Zoom">100%</span>
+  </footer>
+  <ul id="menu" role="menu" hidden></ul>
+  <script src="../../dist/app.js"></script>
+</body>
+</html>
