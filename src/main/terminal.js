@@ -4,9 +4,13 @@ const os = require('node:os');
 const path = require('node:path');
 const pty = require('node-pty');
 
-/** @type {Map<number, import('node-pty').IPty & { shellName?: string }>} */
+/** @type {Map<number, import('node-pty').IPty & { shellName?: string, flow: { buffer: string, timer: any, unacked: number } }>} */
 const terms = new Map();
 let nextId = 1;
+const BATCH_MS = 8;
+const BATCH_BYTES = 32 * 1024;
+const HIGH_WATER = 256 * 1024; // sent to the window and not yet drawn
+const LOW_WATER = 64 * 1024;
 
 // `npm start` adds variables that would leak into the shell (npm_config_prefix breaks nvm).
 function cleanEnv() {
@@ -23,16 +27,42 @@ function cleanEnv() {
   return env;
 }
 
-function create(cwd, cols, rows, onData, onExit, program) {
+function create(cwd, cols, rows, onData, onExit, program, extraEnv = {}) {
   const shell = process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
-  const proc = pty.spawn(program?.file ?? shell, program?.args ?? [], { name: 'xterm-256color', cwd: cwd ?? os.homedir(), cols, rows, env: cleanEnv() });
+  const proc = pty.spawn(program?.file ?? shell, program?.args ?? [], { name: 'xterm-256color', cwd: cwd ?? os.homedir(), cols, rows, env: { ...cleanEnv(), ...extraEnv } });
   const id = nextId++;
-  terms.set(id, Object.assign(proc, { shellName: program?.file ?? shell }));
-  proc.onData((data) => onData(id, data));
+  const flow = { buffer: '', timer: null, unacked: 0 };
+  terms.set(id, Object.assign(proc, { shellName: program?.file ?? shell, flow }));
+  // Output goes to the window in batches, and the shell is paused while the window is far behind,
+  // so a program printing without end cannot freeze the window.
+  const flush = () => {
+    clearTimeout(flow.timer);
+    flow.timer = null;
+    if (!flow.buffer) return;
+    const chunk = flow.buffer;
+    flow.buffer = '';
+    flow.unacked += chunk.length;
+    if (flow.unacked > HIGH_WATER) proc.pause();
+    onData(id, chunk);
+  };
+  proc.onData((data) => {
+    flow.buffer += data;
+    if (flow.buffer.length >= BATCH_BYTES) flush();
+    else flow.timer ??= setTimeout(flush, BATCH_MS);
+  });
   proc.onExit(() => {
+    flush();
     if (terms.delete(id)) onExit(id);
   });
   return { id, name: program?.title ?? path.basename(shell, '.exe') };
+}
+
+// The window says how much it has drawn; the shell goes on once it has caught up.
+function ack(id, length) {
+  const proc = terms.get(id);
+  if (!proc) return;
+  proc.flow.unacked = Math.max(0, proc.flow.unacked - length);
+  if (proc.flow.unacked < LOW_WATER) proc.resume();
 }
 
 const write = (id, data) => terms.get(id)?.write(data);
@@ -55,4 +85,4 @@ const busyCount = () => [...terms.keys()].filter(busy).length;
 
 const killAll = () => [...terms.keys()].forEach(kill);
 
-module.exports = { create, write, resize, kill, killAll, busy, busyCount };
+module.exports = { create, ack, write, resize, kill, killAll, busy, busyCount };

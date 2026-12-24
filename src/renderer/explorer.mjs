@@ -2,6 +2,8 @@
 
 import { codicon, fileIcon } from './icons.mjs';
 import { confirmBox } from './ask.mjs';
+import { canDrop, copyName, nameOf, rangeBetween, sortEntries, topLevel } from './filesops.mjs';
+import { matcher } from './globs.mjs';
 
 const ROW = 22;
 const GIT = { M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', U: 'Untracked', I: 'Ignored', C: 'Conflict' };
@@ -31,17 +33,31 @@ export function fuzzy(query, path) {
   return inName ? { at: inName.at, score: inName.score + 100 } : scan(0);
 }
 
-export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onRemoved, onChange, onStatus, isOpen, report }) {
+const DRAG = 'application/x-atelier-paths';
+
+export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onRemoved, onChange, onStatus, isOpen, report, onCompare, onFindIn, onTerminal, onNewDiagram, beforeRename }) {
   let children = new Map(); // folder path -> entries, '' is the root
   let expanded = new Set();
   let status = {};
   let marked = new Set(); // folders that contain changes
   let coverage = new Map(); // file or folder path -> { hit, total }, while live tests run
+  let issues = new Map(); // file or folder path -> { count, worst }, while quality runs
   let files = [];
   let rows = [];
   let selected = null;
   let editing = null; // { kind: 'file' | 'dir' | 'rename', parent, path }
   let generation = 0;
+  let picked = new Set(); // every row that is chosen; selected is the one the keyboard is on
+  let anchor = null; // where a Shift+click or Shift+arrow range starts
+  let clip = null; // { mode: 'copy' | 'cut', paths } from Copy and Cut
+  let compareWith = null; // the file chosen with "Select for compare"
+  let isExcluded = () => false;
+  let order = 'default';
+  let problems = new Map(); // file or folder path -> { errors, warnings }
+
+  // What the explorer lists of a folder: without what files.exclude covers, in the order the setting says.
+  const shape = (entries) => sortEntries(entries.filter((e) => !isExcluded(e.path)), order);
+  const chosen = () => topLevel(picked.size ? [...picked] : selected ? [selected] : []);
 
   const fail = (err) => report(message(err));
 
@@ -63,6 +79,7 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
   function build() {
     const q = filter.value.trim();
     rows = !q ? treeRows('', 0, []) : files
+      .filter((path) => !isExcluded(path))
       .map((path) => ({ path, match: fuzzy(q, path) }))
       .filter((r) => r.match)
       .sort((a, b) => b.match.score - a.match.score)
@@ -96,6 +113,8 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
       try {
         if (name === '.' || name === '..' || /[/\\]/.test(name)) throw new Error('A name cannot contain slashes');
         if (kind === 'rename') {
+          // The language server may want the imports of this file changed first.
+          await beforeRename?.(path, dest);
           await api.rename(path, dest);
           expanded = new Set([...expanded].map((p) => (p === path || p.startsWith(`${path}/`) ? dest + p.slice(path.length) : p)));
           onRenamed(path, dest);
@@ -144,15 +163,33 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     li.title = row.path;
     li.id = `row-${index}`;
     const git = gitOf(row.path);
-    li.classList.toggle('selected', row.path === selected);
+    li.classList.toggle('selected', row.path === selected || picked.has(row.path));
+    li.draggable = true;
+    li.addEventListener('dragstart', (e) => {
+      const paths = picked.has(row.path) ? topLevel([...picked]) : [row.path];
+      e.dataTransfer.setData(DRAG, JSON.stringify(paths));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    });
+    const bad = problems.get(row.path);
+    if (bad) {
+      li.classList.add(bad.errors ? 'has-error' : 'has-warning');
+      li.append(el('span', { className: `pcount ${bad.errors ? 'error' : 'warning'}`, textContent: String(bad.errors || bad.warnings), title: `${bad.errors} error${bad.errors === 1 ? '' : 's'}, ${bad.warnings} warning${bad.warnings === 1 ? '' : 's'}` }));
+    }
     li.classList.toggle('open', isOpen(row.path));
     if (isDir) li.setAttribute('aria-expanded', expanded.has(row.path));
     li.setAttribute('aria-level', row.depth + 1);
     li.setAttribute('aria-selected', row.path === selected);
     if (row.path === selected) list.setAttribute('aria-activedescendant', li.id);
+    if (isDir) {
+      li.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; li.classList.add('drop'); } });
+      li.addEventListener('dragleave', () => li.classList.remove('drop'));
+      li.addEventListener('drop', (e) => { li.classList.remove('drop'); dropOn(e, row.path); });
+    }
     if (git) li.classList.add(`git-${git}`);
     li.append(label(row));
     if (row.found) li.append(el('small', { textContent: parentOf(row.path) }));
+    const found = issues.get(row.path);
+    if (found) li.append(el('span', { className: `qcount ${found.worst}`, textContent: String(found.count), title: `${found.count} quality issue${found.count === 1 ? '' : 's'}` }));
     const run = coverage.get(row.path);
     if (run) {
       const percent = Math.floor((run.hit / run.total) * 100);
@@ -160,7 +197,7 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     }
     if (git && git !== 'I') li.append(el('span', { className: 'badge', textContent: git, title: GIT[git] }));
     else if (isDir && marked.has(row.path)) li.append(el('span', { className: 'badge git-M', textContent: '•', title: 'Contains changes' }));
-    li.addEventListener('click', () => activate(row));
+    li.addEventListener('click', (e) => activate(row, e));
     li.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); select(row.path); showMenu(e, row); });
     return li;
   }
@@ -179,6 +216,8 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
 
   function select(path) {
     selected = path;
+    picked = new Set([path]);
+    anchor = path;
     const index = rows.findIndex((r) => r.path === path);
     if (index >= 0) {
       const y = index * ROW;
@@ -203,10 +242,27 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     draw();
   }
 
+  // Files and the folders above them show how many issues are inside, coloured by the worst kind.
+  function setQuality(files) {
+    const order = ['bug', 'vulnerability', 'hotspot', 'smell'];
+    const next = new Map();
+    for (const [path, { issues: list }] of Object.entries(files)) {
+      if (!list.length) continue;
+      const worst = order[Math.min(...list.map((i) => order.indexOf(i.type)))];
+      for (let p = path; p; p = parentOf(p)) {
+        const sum = next.get(p) ?? { count: 0, worst };
+        next.set(p, { count: sum.count + list.length, worst: order.indexOf(worst) < order.indexOf(sum.worst) ? worst : sum.worst });
+      }
+    }
+    if (JSON.stringify([...next]) === JSON.stringify([...issues])) return;
+    issues = next;
+    draw();
+  }
+
   async function load(dir) {
     const gen = generation;
     const found = await api.entries(dir);
-    if (gen === generation) children.set(dir, found);
+    if (gen === generation) children.set(dir, shape(found));
   }
 
   async function toggle(path, open = !expanded.has(path)) {
@@ -218,10 +274,25 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     onChange();
   }
 
-  function activate(row) {
+  function activate(row, event) {
+    // Ctrl+click chooses one more, Shift+click everything from the last one to here; neither opens anything.
+    if (event?.ctrlKey || event?.metaKey) {
+      if (picked.has(row.path)) picked.delete(row.path); else picked.add(row.path);
+      selected = row.path;
+      anchor = row.path;
+      return draw();
+    }
+    if (event?.shiftKey && anchor) {
+      picked = new Set(rangeBetween(rows, anchor, row.path));
+      selected = row.path;
+      return draw();
+    }
     selected = row.path;
-    if (row.dir) toggle(row.path);
-    else { build(); onOpen(row.path); }
+    picked = new Set([row.path]);
+    anchor = row.path;
+    if (row.dir) return toggle(row.path);
+    build();
+    return onOpen(row.path);
   }
 
   // Expand down to a file and select it.
@@ -249,12 +320,14 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
       ]);
       if (gen !== generation) return;
       const next = new Map();
-      open.forEach((d, i) => { if (listed[i]) next.set(d, listed[i]); else expanded.delete(d); });
-      const before = JSON.stringify([[...children], status, files]);
+      open.forEach((d, i) => { if (listed[i]) next.set(d, shape(listed[i])); else expanded.delete(d); });
+      // The file list can hold tens of thousands of names; compare it without serializing.
+      const sameFiles = nextFiles === files || (nextFiles.length === files.length && nextFiles.every((f, i) => f === files[i]));
+      const sameTree = JSON.stringify([...next]) === JSON.stringify([...children]) && JSON.stringify(nextStatus) === JSON.stringify(status);
       children = next;
       status = nextStatus;
       files = nextFiles;
-      if (before === JSON.stringify([[...children], status, files])) return;
+      if (sameFiles && sameTree) return;
       marked = new Set();
       for (const [path, git] of Object.entries(status)) {
         if (git === 'I') continue;
@@ -266,7 +339,9 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     return refreshing;
   }
 
+  let opened = false;
   async function open(savedExpanded = []) {
+    opened = true;
     generation++;
     refreshing = null;
     children = new Map();
@@ -301,34 +376,122 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     build();
   }
 
+  // One path or several: one question, then each goes to the trash.
   async function remove(row) {
-    const unsaved = onRemoved(row.path, true);
+    const paths = row && !picked.has(row.path) ? [row.path] : chosen();
+    if (!paths.length) return;
+    const unsaved = paths.reduce((n, p) => n + onRemoved(p, true), 0);
     const extra = unsaved ? `\n\n${unsaved} open file(s) have unsaved changes that will be lost.` : '';
-    if (!(await confirmBox(`Move ${row.dir ? 'folder' : 'file'} "${row.path}" to the trash?${extra}`, { ok: 'Move to trash', danger: true }))) return;
+    const what = paths.length === 1 ? `${(row ?? rows.find((r) => r.path === paths[0]))?.dir ? 'folder' : 'file'} "${paths[0]}"` : `these ${paths.length} items`;
+    if (!(await confirmBox(`Move ${what} to the trash?${extra}`, { ok: 'Move to trash', danger: true }))) return;
     try {
-      await api.trash(row.path);
-      onRemoved(row.path, false);
+      for (const p of paths) { await api.trash(p); onRemoved(p, false); }
       selected = null;
+      picked = new Set();
       await refresh();
     } catch (err) {
-      report(`Could not move to trash, nothing was deleted: ${message(err)}`);
+      report(`Could not move to trash, nothing more was deleted: ${message(err)}`);
+      await refresh().catch(() => {});
     }
   }
 
+  // ---- copy, cut, paste, duplicate and drag ----
+  const kindOf = (path) => rows.find((r) => r.path === path)?.dir ?? [...children.values()].some((list) => list.some((e) => e.path === path && e.dir));
+
+  // Puts paths in a folder: copies them with a free name, or moves them (a move that would clash is refused).
+  // One at a time, and each looks at the folder as it is then, so two quick pastes do not choose the same name.
+  let queue = Promise.resolve();
+  const transfer = (paths, folder, mode) => (queue = queue.then(() => transferNow(paths, folder, mode), () => transferNow(paths, folder, mode)));
+  async function transferNow(paths, folder, mode) {
+    if (folder) { expanded.add(folder); if (!children.has(folder)) await load(folder).catch(fail); }
+    const taken = new Set((await api.entries(folder).catch(() => children.get(folder) ?? [])).map((e) => e.name));
+    let done = 0;
+    try {
+      for (const from of paths) {
+        const name = nameOf(from);
+        const isDir = kindOf(from);
+        if (mode === 'cut' && taken.has(name)) throw new Error(`${name} already exists in ${folder || 'the folder'}`);
+        const to = (folder ? folder + '/' : '') + (mode === 'cut' ? name : copyName(name, isDir, taken));
+        taken.add(nameOf(to));
+        if (mode === 'cut') { await api.moveFile(from, to); expanded = new Set([...expanded].map((p) => (p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p))); onRenamed(from, to); } else await api.copyFile(from, to);
+        selected = to;
+        picked = new Set([to]);
+        done++;
+      }
+    } catch (err) {
+      fail(err);
+    }
+    await refresh();
+    build();
+    onChange();
+    return done;
+  }
+
+  function copyChosen(mode) {
+    const paths = chosen();
+    if (!paths.length) return;
+    clip = { mode, paths };
+    report(`${mode === 'cut' ? 'Cut' : 'Copied'} ${paths.length === 1 ? paths[0] : `${paths.length} items`}; paste it in a folder`);
+  }
+
+  async function paste(row) {
+    if (!clip) return report('Nothing was copied or cut here');
+    const { mode, paths } = clip;
+    // With no row to go by (the chosen file is in a folder that is folded), the chosen path says where.
+    const at = row ?? (selected ? { path: selected, dir: !!kindOf(selected) } : null);
+    const done = await transfer(paths, folderFor(at), mode);
+    if (mode === 'cut' && done === paths.length) clip = null;
+  }
+
+  async function duplicate(row) {
+    const paths = row && !picked.has(row.path) ? [row.path] : chosen();
+    for (const p of paths) await transfer([p], parentOf(p), 'copy');
+  }
+
+  async function dropOn(e, folder) {
+    if (!e.dataTransfer.types.includes(DRAG)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let paths;
+    try { paths = JSON.parse(e.dataTransfer.getData(DRAG)); } catch { return; }
+    const copy = e.ctrlKey || e.altKey;
+    const moving = copy ? paths : canDrop(paths, folder);
+    if (moving.length) await transfer(moving, folder, copy ? 'copy' : 'cut');
+  }
+
   function showMenu(event, row) {
+    const several = picked.size > 1 && row && picked.has(row.path);
+    const two = several && picked.size === 2 && [...picked].every((p) => !kindOf(p)) ? [...picked] : null;
     const items = [
-      row && !row.dir && ['Open', 'Enter', () => onOpen(row.path)],
-      ['New file', '', () => add('file', row)],
-      ['New folder', '', () => add('dir', row)],
-      row && ['Rename', 'F2', () => rename(row)],
+      row && !row.dir && !several && ['Open', 'Enter', () => onOpen(row.path)],
+      !several && ['New file', '', () => add('file', row)],
+      !several && ['New folder', '', () => add('dir', row)],
+      onNewDiagram && !several && ['New diagram…', '', () => onNewDiagram(folderFor(row))],
+      '-',
+      row && !several && ['Reveal in file manager', '', () => api.revealFile(row.path)],
+      onTerminal && !several && ['Open in terminal', '', () => onTerminal(folderFor(row))],
+      onFindIn && !several && ['Find in folder…', '', () => onFindIn(folderFor(row))],
+      '-',
+      row && ['Cut', 'Ctrl+X', () => { if (!picked.has(row.path)) select(row.path); copyChosen('cut'); }],
+      row && ['Copy', 'Ctrl+C', () => { if (!picked.has(row.path)) select(row.path); copyChosen('copy'); }],
+      clip && ['Paste', 'Ctrl+V', () => paste(row)],
+      row && ['Duplicate', '', () => duplicate(row)],
+      '-',
+      row && !several && ['Copy path', '', () => api.copyPath(row.path, true)],
+      row && !several && ['Copy relative path', '', () => api.copyPath(row.path, false)],
+      '-',
+      onCompare && row && !row.dir && !several && ['Select for compare', '', () => { compareWith = row.path; report(`${row.path} is chosen; use "Compare with selected" on another file`); }],
+      onCompare && row && !row.dir && !several && compareWith && compareWith !== row.path && ['Compare with selected', '', () => onCompare(compareWith, row.path)],
+      onCompare && two && ['Compare the two selected files', '', () => onCompare(two[0], two[1])],
+      '-',
+      row && !several && ['Rename', 'F2', () => rename(row)],
       row && ['Move to trash', 'Del', () => remove(row)],
-      row && ['Copy path', '', () => api.copyPath(row.path, true)],
-      row && ['Copy relative path', '', () => api.copyPath(row.path, false)],
-    ].filter(Boolean);
-    menu.replaceChildren(...items.map(([text, key, run]) => {
+    ].filter(Boolean).filter((item, i, all) => item !== '-' || (i > 0 && all[i - 1] !== '-' && i < all.length - 1));
+    menu.replaceChildren(...items.map((item) => {
+      if (item === '-') return el('li', { className: 'sep', role: 'separator' });
+      const [text, key, run] = item;
       const li = el('li', { role: 'menuitem' });
       li.append(text, el('kbd', { textContent: key }));
-      if (text === 'Rename' || text === 'Copy path') li.classList.add('separated');
       li.addEventListener('click', () => { menu.hidden = true; run(); });
       return li;
     }));
@@ -341,6 +504,9 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.hidden = true; });
   window.addEventListener('blur', () => { menu.hidden = true; });
   list.addEventListener('contextmenu', (e) => { e.preventDefault(); showMenu(e, null); });
+  // Dropping on empty space (or on a file) puts things in the folder at the top.
+  list.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; } });
+  list.addEventListener('drop', (e) => dropOn(e, ''));
   list.addEventListener('scroll', draw);
   new ResizeObserver(draw).observe(list);
   filter.addEventListener('focus', async () => {
@@ -364,7 +530,15 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     const page = Math.max(1, Math.floor(list.clientHeight / ROW) - 1);
     const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1, PageDown: index + page, PageUp: index - page }[e.key];
     const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
-    if (row?.path) select(row.path);
+    if (!row?.path) return;
+    if (e.shiftKey && anchor) {
+      // Shift+arrow extends what is chosen from where it began.
+      const keep = anchor;
+      select(row.path);
+      anchor = keep;
+      picked = new Set(rangeBetween(rows, keep, row.path));
+      draw();
+    } else select(row.path);
   }
 
   list.addEventListener('keydown', (e) => {
@@ -373,7 +547,11 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     else if (!row) return;
     else if (e.key === 'Enter') activate(row);
     else if (e.key === 'F2') rename(row);
-    else if (e.key === 'Delete') remove(row);
+    else if (e.key === 'Delete') remove(null);
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') copyChosen('copy');
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') copyChosen('cut');
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') paste(row);
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { picked = new Set(rows.filter((r) => r.path).map((r) => r.path)); draw(); }
     else if (e.key === 'ArrowRight' && row.dir) {
       if (!expanded.has(row.path)) toggle(row.path, true);
       else if (children.get(row.path)?.length) select(children.get(row.path)[0].path);
@@ -391,7 +569,34 @@ export function createExplorer({ list, filter, menu, api, onOpen, onRenamed, onR
     draw,
     gitOf,
     setCoverage,
+    setQuality,
+    // Files and folders with errors or warnings from the language servers: path -> { errors, warnings }.
+    setProblems: (files) => {
+      const next = new Map();
+      for (const [path, { errors, warnings }] of Object.entries(files)) {
+        if (!errors && !warnings) continue;
+        for (let p = path; p; p = parentOf(p)) {
+          const sum = next.get(p) ?? { errors: 0, warnings: 0 };
+          next.set(p, { errors: sum.errors + errors, warnings: sum.warnings + warnings });
+        }
+      }
+      if (JSON.stringify([...next]) === JSON.stringify([...problems])) return;
+      problems = next;
+      draw();
+    },
+    // files.exclude and the sort order changed: what is listed is made again.
+    configure: ({ exclude, sortOrder }) => {
+      isExcluded = matcher(exclude);
+      order = sortOrder || 'default';
+      // Before a folder is open there is nothing to list yet.
+      if (!opened) return Promise.resolve();
+      children = new Map();
+      return refresh();
+    },
     add,
+    paste: (row) => paste(row ?? rows.find((r) => r.path === selected)),
+    copy: copyChosen,
+    selectedPaths: chosen,
     collapseAll: () => { expanded.clear(); build(); onChange(); },
     expanded: () => [...expanded],
   };

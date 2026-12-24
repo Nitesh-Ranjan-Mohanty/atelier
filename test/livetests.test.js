@@ -144,6 +144,83 @@ test('Go packages', { skip: require('node:child_process').spawnSync('go', ['vers
   assert.match(s.files['calc.go'].errors[4][0], /undefined: missing/);
 });
 
+const GO = require('node:child_process').spawnSync('go', ['version']).status !== 0 && 'no Go';
+const MIXED = {
+  'go.mod': 'module example.com/t\n\ngo 1.22\n',
+  'a.go': 'package t\n\nfunc A() int { return 1 }\n',
+  'a_test.go': '//go:build unit\n\npackage t\n\nimport "testing"\n\nfunc TestA(t *testing.T) { _ = A() }\n',
+  'sub/b.go': 'package sub\n\nfunc B() int { return 1 }\nfunc Unused() int { return 2 }\n',
+  'sub/b_test.go': '//go:build integration\n\npackage sub\n\nimport "testing"\n\nfunc TestB(t *testing.T) { _ = B() }\n',
+};
+
+test('integration tests are listed, run only on request, and go out of date when code changes', { skip: GO }, async (t) => {
+  const { engine, root, until } = await session(t, MIXED);
+  const s = await until((x) => x.units.filter((u) => u.auto).every((u) => u.ran));
+  assert.strictEqual(s.summary.pass, 1, 'the unit tag is used without being asked');
+  assert.strictEqual(s.files['a.go'].lines[3], 'pass');
+  const heavy = s.units.find((u) => u.tier === 'integration');
+  assert.deepStrictEqual([heavy.label, heavy.auto, heavy.ran, heavy.tags], ['sub (integration)', false, false, ['integration']]);
+  assert.strictEqual(s.integration, 1);
+  assert.deepStrictEqual([s.tiers.integration.ran, s.files['sub/b.go']?.lines[3]], [false, undefined], 'nothing is measured until it is run');
+
+  assert.strictEqual(engine.runIntegration(), 1);
+  const ran = await until((x) => x.units.every((u) => u.ran));
+  assert.strictEqual(ran.summary.pass, 2);
+  assert.strictEqual(ran.files['sub/b.go'].lines[3], 'pass');
+  assert.deepStrictEqual([ran.tiers.integration.ran, ran.tiers.integration.hit > 0, ran.tiers.unit.ran], [true, true, true]);
+  assert.ok(ran.tiers.integration.hit < ran.tiers.integration.lines, 'each kind is measured against the same lines');
+
+  // Editing code changes what the integration run measured: it is dropped and marked out of date,
+  // and nothing starts by itself.
+  const before = ran.units.find((u) => u.tier === 'integration').ms;
+  await fs.appendFile(path.join(root, 'sub/b.go'), 'func Added() int { return 3 }\n');
+  const stale = await until((x) => x.stale.length === 1);
+  assert.strictEqual(stale.units.find((u) => u.tier === 'integration').ms, before, 'it was not run again');
+  assert.notStrictEqual(stale.files['sub/b.go']?.lines[3], 'pass', 'its old coverage no longer counts');
+  assert.strictEqual(stale.tiers.integration.hit, 0);
+});
+
+test('choosing an integration tag to run live makes those tests live', { skip: GO }, async (t) => {
+  const { until } = await session(t, MIXED, { goTags: ['unit', 'integration'] });
+  const s = await until((x) => x.units.every((u) => u.ran));
+  assert.deepStrictEqual(s.units.map((u) => [u.tier, u.auto]), [['unit', true], ['unit', true]]);
+  assert.strictEqual(s.summary.pass, 2);
+});
+
+test('untagged integration tests in a package with unit tests stay apart', { skip: GO }, async (t) => {
+  const { engine, until } = await session(t, {
+    'go.mod': 'module example.com/t\n\ngo 1.22\n',
+    'a.go': 'package t\n\nfunc A() int { return 1 }\n',
+    'a_test.go': 'package t\n\nimport "testing"\n\nfunc TestFast(t *testing.T) { _ = A() }\n',
+    'a_integration_test.go': 'package t\n\nimport "testing"\n\nfunc TestSlow(t *testing.T) { _ = A() }\n',
+  });
+  const s = await until((x) => x.units.filter((u) => u.auto).every((u) => u.ran));
+  // The tests of a unit are asked for, not sent with every change.
+  const names = () => Object.fromEntries(engine.query({ group: 'none' }).groups[0].rows.map((r) => [r.tier, r.name]));
+  assert.deepStrictEqual(s.units.map((u) => u.tier), ['unit', 'integration']);
+  assert.deepStrictEqual(names(), { unit: 'TestFast' });
+  assert.deepStrictEqual(engine.query({}).notRun.map((u) => u.tier), ['integration'], 'the integration tests are listed as not run');
+  engine.runIntegration();
+  const all = await until((x) => x.units.every((u) => u.ran));
+  assert.strictEqual(all.units.length, 2);
+  assert.deepStrictEqual(names(), { unit: 'TestFast', integration: 'TestSlow' });
+  assert.deepStrictEqual(engine.query({}).notRun, []);
+});
+
+test('JavaScript integration tests are found by their folder or name', async (t) => {
+  const { dir, root } = await fixture({
+    'package.json': '{ "type": "module" }', 'a.test.js': "import 'node:test';", 'test/integration/db.test.js': "import 'node:test';",
+    'api.e2e.test.js': "import 'node:test';", 'src/myintegration/x.test.js': "import 'node:test';",
+  });
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { units } = await discover(root, await project.list(root, false));
+  assert.deepStrictEqual(units.map((u) => [u.file, u.tier, u.auto]), [
+    ['a.test.js', 'unit', true], ['api.e2e.test.js', 'integration', false], ['src/myintegration/x.test.js', 'unit', true], ['test/integration/db.test.js', 'integration', false],
+  ]);
+  const custom = await discover(root, await project.list(root, false), [], [], require('../src/main/livetests/tiers').tierOf({ tags: [], patterns: ['**/myintegration/**'] }));
+  assert.deepStrictEqual(custom.units.filter((u) => u.tier === 'integration').map((u) => u.file), ['src/myintegration/x.test.js'], 'the conventions can be replaced');
+});
+
 test('which files are tests, and what runs them', async (t) => {
   const { dir, root } = await fixture({
     'package.json': '{ "devDependencies": { "vitest": "1" } }',
@@ -167,4 +244,18 @@ test('reading source', () => {
   assert.match(instrument('a.js', 'foo(); //?\n'), /^;__atelierProbe\(1,foo\(\)\); \/\/\?\n/);
   assert.deepStrictEqual(points('a.ts', 'interface A {}\nconst a = 1;\n').map((p) => p.line), [2]);
   assert.deepStrictEqual(fromGoProfile('mode: set\nm/a.go:3.14,5.2 1 1\n'), { 'm/a.go': { 3: 'c', 4: 'c' } });
+});
+
+test('files embedded by Go are found even when the file list leaves them out', async () => {
+  const fs = require('node:fs/promises');
+  const path = require('node:path');
+  const os = require('node:os');
+  const { createEmbedded } = require('../src/main/livetests/embedded');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ce-embed-'));
+  const put = async (rel, text = '') => { await fs.mkdir(path.dirname(path.join(root, rel)), { recursive: true }); await fs.writeFile(path.join(root, rel), text); };
+  await put('s/server.go', 'package s\n\n//go:embed ui/* "one file.txt" ../secret.txt\nvar x int\n//go:embed all:extra *.sql\n');
+  for (const f of ['s/ui/index.html', 's/ui/assets/a.js', 's/ui/assets/.hidden', 's/one file.txt', 's/extra/.keep', 's/q.sql', 's/other.txt', 'secret.txt']) await put(f);
+  const found = await createEmbedded(root)(['s/server.go', 'readme.md']);
+  assert.deepStrictEqual(found.sort(), ['s/extra/.keep', 's/one file.txt', 's/q.sql', 's/ui/assets/a.js', 's/ui/index.html']);
+  await fs.rm(root, { recursive: true });
 });

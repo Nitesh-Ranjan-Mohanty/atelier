@@ -1,0 +1,42 @@
+/* Markdown preview. The card shows the editor, the preview, or both. */
+.card.md-view-edit .md-preview { display: none; }
+.card.md-view-preview .cm-editor, .card.md-view-preview .cm-minimap-gutter { display: none !important; } /* CodeMirror sets its own with !important */
+.md-preview { flex: 1 1 0; min-width: 0; overflow: auto; padding: 16px 28px 40px; background: #1f1f1f; border-left: 1px solid #2b2b2b; color: #d4d4d4; line-height: 1.6; font-size: 14px; user-select: text; overflow-wrap: break-word; outline: none; }
+.card.md-view-preview .md-preview { border-left: 0; }
+.card.md-view-split .cm-editor { flex: 1 1 0; min-width: 0; }
+.md-preview:focus-visible { outline: 1px solid #0078d4; outline-offset: -1px; }
+.md-preview > :first-child { margin-top: 0; }
+.md-preview h1, .md-preview h2, .md-preview h3, .md-preview h4, .md-preview h5, .md-preview h6 { margin: 1.5em 0 .6em; font-weight: 600; line-height: 1.25; color: #e7e7e7; }
+.md-preview h1 { font-size: 1.9em; padding-bottom: .3em; border-bottom: 1px solid #333; }
+.md-preview h2 { font-size: 1.5em; padding-bottom: .3em; border-bottom: 1px solid #333; }
+.md-preview h3 { font-size: 1.25em; }
+.md-preview h4 { font-size: 1.05em; }
+.md-preview h5, .md-preview h6 { font-size: .9em; color: #9d9d9d; }
+.md-preview p, .md-preview ul, .md-preview ol, .md-preview blockquote, .md-preview pre, .md-preview .md-table, .md-preview details { margin: 0 0 1em; }
+.md-preview a { color: #3794ff; text-decoration: none; cursor: pointer; }
+.md-preview a:hover { text-decoration: underline; }
+.md-preview a:focus-visible { outline: 1px solid #0078d4; }
+.md-preview ul, .md-preview ol { padding-left: 2em; }
+.md-preview li > p { margin: .25em 0; }
+.md-preview li.task-item { list-style: none; margin-left: -1.4em; }
+.md-preview .task { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; border: 1px solid #6e7681; border-radius: 3px; }
+.md-preview .task.done { background: #0078d4; border-color: #0078d4; box-shadow: inset 0 0 0 2px #1f1f1f; }
+.md-preview code { padding: .15em .4em; background: #2d2d2d; border-radius: 4px; font: .88em "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace; }
+.md-preview pre { position: relative; padding: 12px 14px; overflow: auto; background: #181818; border: 1px solid #2b2b2b; border-radius: 6px; line-height: 1.45; }
+.md-preview pre code { padding: 0; background: none; font-size: 12.5px; white-space: pre; }
+.md-copy { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; opacity: 0; background: #2d2d2d; }
+.md-preview pre:hover .md-copy, .md-copy:focus-visible { opacity: 1; }
+.md-preview blockquote { padding: 0 1em; color: #9d9d9d; border-left: 4px solid #3c3c3c; }
+.md-preview blockquote > :last-child { margin-bottom: 0; }
+.md-preview hr { height: 1px; margin: 1.5em 0; border: 0; background: #333; }
+.md-table { overflow-x: auto; }
+.md-preview table { border-collapse: collapse; }
+.md-preview th, .md-preview td { padding: 6px 13px; border: 1px solid #3c3c3c; }
+.md-preview th { background: #252526; font-weight: 600; text-align: left; }
+.md-preview tr:nth-child(2n) td { background: #232323; }
+.md-preview img { max-width: 100%; height: auto; }
+.md-preview details > summary { cursor: pointer; color: #9d9d9d; }
+.md-missing { color: #8c8c8c; font-style: italic; }
+.md-meta { padding: 6px 10px; background: #252526; border-radius: 4px; }
+.md-meta pre { margin: 6px 0 0; }
+.md-preview kbd { padding: 1px 5px; background: #2d2d2d; border: 1px solid #454545; border-radius: 3px; font-size: .85em; }

@@ -8,10 +8,23 @@
   <link rel="stylesheet" href="../../dist/xterm.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="db.css">
+  <link rel="stylesheet" href="mcp.css">
+  <link rel="stylesheet" href="md.css">
+  <link rel="stylesheet" href="diagram.css">
+  <link rel="stylesheet" href="wiki.css">
+  <link rel="stylesheet" href="parlament.css">
   <link rel="stylesheet" href="livetests.css">
+  <link rel="stylesheet" href="quality.css">
+  <link rel="stylesheet" href="quality-window.css">
+  <link rel="stylesheet" href="ide.css">
+  <link rel="stylesheet" href="vscode.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="../../dist/light.css">
+  <link rel="stylesheet" href="../../dist/themed.css">
 </head>
 <body>
   <header id="titlebar">
+    <nav id="menubar" aria-label="Menu"></nav>
     <span id="window-title">Atelier</span>
     <button id="win-minimize" title="Minimize"><i class="codicon codicon-chrome-minimize"></i></button>
     <button id="win-maximize" title="Maximize window"><i class="codicon codicon-chrome-maximize"></i></button>
@@ -22,10 +35,17 @@
       <button id="show-explorer" class="active" title="Explorer"><i class="codicon codicon-files"></i></button>
       <button id="show-search" title="Search in files (Ctrl+Shift+F)"><i class="codicon codicon-search"></i></button>
       <button id="show-scm" title="Source control (Ctrl+Shift+G)"><i class="codicon codicon-source-control"></i><span id="scm-badge" hidden></span></button>
-      <button id="show-tests" title="Live tests (Ctrl+Shift+T)"><i class="codicon codicon-beaker"></i><span id="tests-badge" hidden></span></button>
+      <button id="show-problems" title="Problems (Ctrl+Shift+M)"><i class="codicon codicon-warning"></i><span id="problems-badge" class="badge-count" hidden></span></button>
+      <button id="show-outline" title="Outline (Ctrl+Shift+Y)"><i class="codicon codicon-symbol-class"></i></button>
+      <button id="show-timeline" title="Timeline: saves and commits of the file in front"><i class="codicon codicon-history"></i></button>
+      <button id="show-diagrams" title="Diagrams: the Mermaid diagrams in this project, and templates to start one"><i class="codicon codicon-type-hierarchy"></i></button>
+      <button id="show-parlament" title="Parlament: members debate a motion, and the Clerk writes it up in the wiki"><i class="codicon codicon-organization"></i></button>
+      <button id="show-wiki" title="Wiki: the project's pages, its decisions, and what Parlament recorded"><i class="codicon codicon-book"></i></button>
+      <button id="show-quality" title="Quality (Ctrl+Shift+Q)"><i class="codicon codicon-verified"></i><span id="quality-badge" hidden></span></button>
       <button id="show-terminal" title="Terminal (Ctrl+`)"><i class="codicon codicon-terminal"></i></button>
       <button id="show-kube" title="Kubernetes (Ctrl+Shift+K)"><i class="codicon codicon-symbol-constructor"></i></button>
       <button id="show-db" title="Database (Ctrl+Shift+D)"><i class="codicon codicon-database"></i></button>
+      <button id="show-mcp" title="MCP servers: tools you call yourself"><i class="codicon codicon-plug"></i></button>
       <button id="open-settings" title="Settings (Ctrl+,)"><i class="codicon codicon-settings-gear"></i></button>
       <button id="open" title="Open folder"><i class="codicon codicon-folder-opened"></i></button>
     </div>
@@ -44,13 +64,14 @@
         <button id="toggle-tree" class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong id="folder">No folder open</strong></button>
         <button id="new-file" title="New file"><i class="codicon codicon-new-file"></i></button>
         <button id="new-dir" title="New folder"><i class="codicon codicon-new-folder"></i></button>
+        <button id="new-diagram" title="New diagram from a template: mind map, flowchart, sequence and more"><i class="codicon codicon-type-hierarchy"></i></button>
         <button id="refresh" title="Refresh"><i class="codicon codicon-refresh"></i></button>
         <button id="collapse" title="Collapse all folders"><i class="codicon codicon-collapse-all"></i></button>
       </div>
       <ul id="files" role="tree" tabindex="0" aria-label="Files"></ul>
       </div>
       <div id="search-view" class="view" hidden>
-        <h1>Search</h1>
+        <h1>Search<span class="view-tools"><button id="search-clear" title="Clear results"><i class="codicon codicon-clear-all"></i></button><button id="search-collapse" title="Collapse all"><i class="codicon codicon-collapse-all"></i></button></span></h1>
         <div class="search-field">
           <input id="query" placeholder="Search" spellcheck="false" aria-label="Search in files">
           <button id="match-case" title="Match case" aria-pressed="false"><i class="codicon codicon-case-sensitive"></i></button>
@@ -58,7 +79,18 @@
           <button id="use-regex" title="Use regular expression" aria-pressed="false"><i class="codicon codicon-regex"></i></button>
         </div>
         <div class="search-field">
+          <input id="replacement" placeholder="Replace with" spellcheck="false" aria-label="Replace with">
+          <button id="preserve-case" title="Preserve case: the replacement follows the case of what it replaces" aria-pressed="false"><i class="codicon codicon-preserve-case"></i></button>
+          <button id="replace-all" title="Replace all (Ctrl+Alt+Enter)"><i class="codicon codicon-replace-all"></i></button>
+          <button id="undo-replace" title="Undo the last replace in files" hidden><i class="codicon codicon-discard"></i></button>
+        </div>
+        <div class="search-field">
           <input id="include" placeholder="Files to include, e.g. src/**/*.ts" spellcheck="false" aria-label="Files to include">
+          <button id="open-only" title="Search only in open editors" aria-pressed="false"><i class="codicon codicon-book"></i></button>
+        </div>
+        <div class="search-field">
+          <input id="exclude" placeholder="Files to exclude, e.g. **/*.min.js" spellcheck="false" aria-label="Files to exclude">
+          <button id="ignore-files" title="Use the exclude settings and ignore files (.gitignore)" aria-pressed="true"><i class="codicon codicon-exclude"></i></button>
         </div>
         <p id="summary" role="status"></p>
         <ul id="results" aria-label="Search results"></ul>
@@ -81,12 +113,20 @@
           <button data-tool="insights" title="Activity, contributors and most changed files"><i class="codicon codicon-graph-line"></i>Insights</button>
         </div>
         <div id="operation" hidden><span></span><button id="op-continue">Continue</button><button id="op-skip">Skip</button><button id="abort">Abort</button></div>
+        <div id="bisect" hidden>
+          <span></span>
+          <button data-verdict="good" title="This commit works">Good</button>
+          <button data-verdict="bad" title="This commit is broken">Bad</button>
+          <button data-verdict="skip" title="This commit cannot be tested">Skip</button>
+          <button id="bisect-stop" title="Stop and go back to where you were">Stop</button>
+        </div>
         <div id="commit-box">
           <textarea id="commit-message" rows="3" placeholder="Message (Ctrl+Enter to commit)" aria-label="Commit message"></textarea>
           <button id="commit" disabled><i class="codicon codicon-check"></i><span>Commit</span></button>
           <div><label><input id="amend" type="checkbox"> Amend last</label><button id="ai-message" class="text" title="Write the message from your changes"><i class="codicon codicon-sparkle"></i>Write message</button></div>
         </div>
         <p id="scm-summary" role="status"></p>
+        <button id="git-init" class="text" hidden>Initialize a repository here</button>
         <div id="scm-sections">
           <div class="scm-section" data-name="conflicts">
             <div class="scm-head"><button class="section-title" aria-expanded="true"><i class="codicon codicon-chevron-down"></i><strong>Merge conflicts</strong></button><span class="count"></span></div>
@@ -127,16 +167,47 @@
           </div>
         </div>
       </div>
-      <div id="tests-view" class="view" hidden>
-        <h1>Live tests</h1>
-        <div id="tests-bar">
-          <button id="tests-start" class="primary"><i class="codicon codicon-play"></i><span>Start</span></button>
-          <button id="tests-all" title="Run all tests" hidden><i class="codicon codicon-run-all"></i></button>
-          <button id="tests-pause" title="Pause" aria-pressed="false" hidden><i class="codicon codicon-debug-pause"></i></button>
-          <button id="tests-failed" title="Show failures only" aria-pressed="false" hidden><i class="codicon codicon-filter"></i></button>
+      <div id="problems-view" class="view" hidden>
+        <h1>Problems</h1>
+        <p id="problems-summary" class="empty" role="status"></p>
+        <div class="view-filters">
+          <button id="filter-error" aria-pressed="true">Errors</button>
+          <button id="filter-warning" aria-pressed="true">Warnings</button>
+          <button id="filter-info" aria-pressed="true">Notes</button>
         </div>
-        <p id="tests-summary" role="status"></p>
-        <ul id="tests-list" aria-label="Tests"></ul>
+        <ul id="problems-list" class="tree" tabindex="0" aria-label="Problems"></ul>
+      </div>
+      <div id="outline-view" class="view" hidden>
+        <h1>Outline<small id="outline-title" style="margin-left:8px;text-transform:none"></small></h1>
+        <ul id="outline-list" class="tree" aria-label="Outline"></ul>
+      </div>
+      <div id="timeline-view" class="view" hidden>
+        <h1>Timeline<small id="timeline-title" style="margin-left:8px;text-transform:none"></small></h1>
+        <ul id="timeline-list" class="timeline" aria-label="Timeline"></ul>
+      </div>
+      <div id="diagrams-view" class="view" hidden>
+        <h1>Diagrams<span class="spacer"></span>
+          <button id="diagrams-new" title="New diagram from a template"><i class="codicon codicon-add"></i></button>
+          <button id="diagrams-refresh" title="Refresh the list"><i class="codicon codicon-refresh"></i></button>
+        </h1>
+        <div id="diagrams-body" class="diagrams-side"></div>
+      </div>
+      <div id="wiki-view" class="view" hidden>
+        <h1>Wiki<span class="spacer"></span>
+          <button id="wiki-new" title="New page from a template"><i class="codicon codicon-add"></i></button>
+          <button id="wiki-decisions" title="Decision log"><i class="codicon codicon-law"></i></button>
+          <button id="wiki-refresh" title="Refresh the list"><i class="codicon codicon-refresh"></i></button>
+        </h1>
+        <div id="wiki-body" class="wiki-side"></div>
+      </div>
+      <div id="quality-view" class="view" hidden>
+        <h1>Quality<span class="spacer"></span>
+          <button id="quality-window" title="Open as a window"><i class="codicon codicon-multiple-windows"></i></button>
+          <button id="quality-rescan" title="Analyze again" hidden><i class="codicon codicon-refresh"></i></button>
+          <button id="quality-export" title="Save a report (SARIF)" hidden><i class="codicon codicon-export"></i></button>
+          <button id="quality-stop" title="Stop analyzing" hidden><i class="codicon codicon-debug-stop"></i></button>
+        </h1>
+        <div id="quality-body"></div>
       </div>
     </aside>
     <div id="splitter" title="Drag to resize"></div>
@@ -181,6 +252,8 @@
   <footer>
     <span id="branch" hidden><i class="codicon codicon-source-control"></i> <span></span></span>
     <button id="tests-status" title="Live tests" hidden></button>
+    <button id="quality-status" title="Quality" hidden></button>
+    <button id="problems-status" title="Problems" hidden></button>
     <span id="status" role="status"></span>
     <span id="zoom" title="Zoom">100%</span>
   </footer>

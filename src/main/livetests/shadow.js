@@ -3,7 +3,7 @@
 // cannot change the real files by writing beside themselves.
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { instrument } = require('./analyze');
+const { instrument } = require('./parse');
 
 const MAX_FILES = 20000;
 const MAX_BYTES = 500 * 1024 * 1024;
@@ -16,7 +16,7 @@ function createShadow(root, dir) {
     const to = path.join(dir, rel);
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rm(to, { force: true });
-    await fs.writeFile(to, instrument(rel, text), { mode: 0o600 });
+    await fs.writeFile(to, await instrument(rel, text), { mode: 0o600 });
   };
 
   // Installed dependencies are linked, not copied.

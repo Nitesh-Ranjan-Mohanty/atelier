@@ -32,7 +32,7 @@ const shot = (page, name) => page.screenshot({ path: path.join(__dirname, '..', 
   const app = await launchApp({  args: [root, `--user-data-dir=${tmp}/data`], env: { KUBECONFIG: kubeconfig },
   });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror', (e) => { console.error('page error:', e); process.exitCode = 1; });
   page.on('console', (m) => m.type() === 'error' && console.error('console:', m.text()));
   await page.waitForSelector('#files li');

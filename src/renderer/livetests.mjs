@@ -3,9 +3,11 @@
 import { Decoration, EditorView, gutter, GutterMarker, WidgetType } from '@codemirror/view';
 import { RangeSet, StateEffect, StateField } from '@codemirror/state';
 import { codicon } from './icons.mjs';
+import { confirmBox } from './ask.mjs';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+const tierText = (tiers) => ['unit', 'integration'].map((t) => `${t} ${tiers?.[t]?.ran && tiers[t].lines ? `${Math.floor((tiers[t].hit / tiers[t].lines) * 100)}%` : 'not run'}`).join(', ');
 const first = (text) => text.split('\n').find((l) => l.trim()) ?? text;
 
 const MEANING = {
@@ -53,9 +55,27 @@ function build(doc, file) {
   };
 }
 
-export function createLiveTests({ api, cards, root, trusted, settings, onPick, onCoverage, report }) {
+// The lines under the buttons: counts, coverage, what is waiting.
+export function summaryNotes(state) {
+  const s = state.summary;
+  if (!state.on) return ['Runs this project’s tests as you type. They execute the project’s code.'];
+  const counts = `${s.pass} passed, ${s.fail} failed${s.skip ? `, ${s.skip} skipped` : ''}${s.errors ? `, ${s.errors} could not run` : ''}${s.quarantined ? `, ${s.quarantined} set aside` : ''}`;
+  const stopped = state.units.filter((u) => u.stopped).length;
+  return [
+    state.message || (!state.units.length ? 'No node:test, Vitest, Jest, pytest or Go tests found here' : counts),
+    state.total?.lines ? `Coverage ${Math.floor((state.total.hit / state.total.lines) * 100)}% of lines${state.integration ? ` (${tierText(state.tiers)})` : ''}` : '',
+    state.integration ? (state.units.some((u) => !u.auto && u.ran) ? `${state.integration} integration test group${state.integration === 1 ? '' : 's'}${state.stale?.length ? `, ${state.stale.length} out of date` : ''}` : `${state.integration} integration test group${state.integration === 1 ? '' : 's'} found. They only run when you ask.`) : '',
+    state.paused ? 'Paused' : state.busy ? 'Running…' : '',
+    stopped ? `${stopped} test file${stopped === 1 ? ' was' : 's were'} stopped and show${stopped === 1 ? 's' : ''} earlier results` : '',
+    ...state.waiting.map((w) => `${w.file}:${w.line} does not parse yet: ${w.message}`),
+    ...state.unsupported,
+  ].filter(Boolean);
+}
+
+export function createLiveTests({ api, cards, root, trusted, settings, onPick, onCoverage, onOpen, report }) {
   let state = { on: false };
   let failuresOnly = false;
+  const listeners = new Set(); // windows showing the same results
   const sent = new Map(); // path -> timer, for files whose unsaved text the engine may hold
   const editors = () => [...cards.values()].filter((c) => c.editor);
 
@@ -100,68 +120,17 @@ export function createLiveTests({ api, cards, root, trusted, settings, onPick, o
     }
   }, 1000);
 
-  function row(className, icon, text, title, pick) {
-    const button = el('button', { className, title });
-    button.append(codicon(icon), el('span', { textContent: text }));
-    button.addEventListener('click', pick);
-    const item = el('li');
-    item.append(button);
-    return item;
-  }
-
-  function unitItems(unit) {
-    const failed = unit.tests.filter((t) => t.status === 'fail');
-    const bad = failed.length || unit.error;
-    if (failuresOnly && !bad) return [];
-    const [icon, kind] = unit.running ? ['sync', 'running'] : bad ? ['error', 'fail'] : unit.ran ? ['pass', 'pass'] : ['circle-large-outline', 'queued'];
-    const head = row(`lt-file ${kind}`, icon, unit.label, `${unit.runner}${unit.ms ? `, ${Math.round(unit.ms)} ms` : ''}${unit.noCoverage ? ', no coverage installed' : ''}`, () => onPick(unit.file, 1));
-    const items = [head];
-    if (unit.error) {
-      const at = unit.at ?? { file: unit.file, line: 1 };
-      items.push(row('lt-test fail lt-message', 'warning', first(unit.error), unit.error, () => onPick(at.file, at.line)));
-    }
-    for (const t of unit.tests) {
-      if (failuresOnly && t.status !== 'fail') continue;
-      const at = t.at ?? t;
-      items.push(row(`lt-test ${t.status}`, { pass: 'pass', fail: 'error', skip: 'circle-slash' }[t.status], t.name,
-        t.message ?? `${Math.round(t.ms)} ms`, () => onPick(t.file, t.line)));
-      if (t.message) items.push(row('lt-test fail lt-message', 'arrow-small-right', first(t.message), t.message, () => onPick(at.file, at.line)));
-    }
-    return items;
-  }
-
   function draw() {
     const on = state.on;
     const s = state.summary;
-    const start = $('tests-start');
-    start.lastElementChild.textContent = on ? 'Stop' : 'Start';
-    start.firstElementChild.className = `codicon codicon-${on ? 'debug-stop' : 'play'}`;
-    for (const id of ['tests-all', 'tests-pause', 'tests-failed']) $(id).hidden = !on;
-    $('tests-pause').setAttribute('aria-pressed', !!state.paused);
-    const counts = on ? `${s.pass} passed, ${s.fail} failed${s.skip ? `, ${s.skip} skipped` : ''}${s.errors ? `, ${s.errors} could not run` : ''}` : '';
-    const notes = !on ? ['Runs this project’s tests as you type. They execute the project’s code.'] : [
-      state.message || (!state.units.length ? 'No node:test, Vitest, Jest or Go tests found here' : counts),
-      state.total?.lines ? `Coverage ${Math.floor((state.total.hit / state.total.lines) * 100)}% of lines` : '',
-      state.paused ? 'Paused' : state.busy ? 'Running…' : '',
-      ...state.waiting.map((w) => `${w.file}:${w.line} does not parse yet: ${w.message}`),
-      ...state.unsupported,
-    ];
-    $('tests-summary').textContent = notes.filter(Boolean).join('\n');
-    const list = $('tests-list');
-    const scroll = list.scrollTop;
-    list.replaceChildren(...(on ? state.units.flatMap(unitItems) : []));
-    list.scrollTop = scroll;
-
     const failing = on ? s.fail + s.errors : 0;
-    const badge = $('tests-badge');
-    badge.hidden = !failing;
-    badge.textContent = failing;
     const bar = $('tests-status');
     bar.hidden = !on;
     bar.className = failing ? 'fail' : 'pass';
     if (on) bar.replaceChildren(codicon(state.busy ? 'sync' : failing ? 'error' : 'pass'), ` ${s.pass} passed${failing ? `, ${failing} failed` : ''}`);
     for (const card of editors()) paint(card);
     onCoverage(state.files ?? {});
+    for (const fn of listeners) fn(state, { failuresOnly });
   }
 
   api.onTests((next) => {
@@ -186,21 +155,65 @@ export function createLiveTests({ api, cards, root, trusted, settings, onPick, o
     }
   }
 
-  $('tests-start').addEventListener('click', toggle);
-  $('tests-all').addEventListener('click', () => api.testsRunAll());
-  $('tests-pause').addEventListener('click', () => api.testsPause(!state.paused));
-  $('tests-failed').addEventListener('click', () => {
-    failuresOnly = !failuresOnly;
-    $('tests-failed').setAttribute('aria-pressed', failuresOnly);
-    draw();
-  });
-  $('tests-status').addEventListener('click', () => $('show-tests').click());
+
+  const clean = (err) => err.message.replace(/^.*?Error: /, '');
+  // Integration tests can start containers or use databases, so each run is a decision.
+  const confirmHeavy = (groups) => {
+    const needs = [...new Set(groups.flatMap((u) => u.needs ?? []))];
+    return confirmBox(
+      `Run ${groups.length} integration test group${groups.length === 1 ? '' : 's'}? They run this project’s code${needs.length ? ` and seem to ${needs.join(', ')}` : ''}, and may start containers, use a database or call services your environment points to. Kubernetes settings are hidden from them. They do not run again by themselves.`,
+      { ok: 'Run integration tests' },
+    );
+  };
+  async function runIntegration() {
+    if (!state.on) return report('Start live tests first');
+    const groups = state.units.filter((u) => !u.auto);
+    if (!groups.length) return report('No integration tests found');
+    if (state.integrationRunning) return report('Integration tests are already running');
+    if (!(await confirmHeavy(groups))) return null;
+    return api.testsRunIntegration().catch((err) => report(clean(err)));
+  }
+
+  // Chosen files, or the ones that failed. Integration files wait for a person to say yes.
+  async function run(request) {
+    if (!state.on) return report('Start live tests first');
+    const wanted = request.failed ? state.units.filter((u) => u.counts?.fail || u.error) : state.units.filter((u) => request.ids.includes(u.id));
+    if (!wanted.length) return request.failed ? report('Nothing failed') : null;
+    const heavy = wanted.filter((u) => !u.auto);
+    if (heavy.length && !(await confirmHeavy(heavy))) return null;
+    return api.testsRun(request.failed ? { failed: true } : { ids: request.ids }).catch((err) => report(clean(err)));
+  }
+  $('tests-status').addEventListener('click', () => onOpen());
   draw();
+
+  const setFailuresOnly = (on) => {
+    failuresOnly = on;
+    draw();
+  };
 
   return {
     attach,
     toggle,
+    // For the window: it hears about every change and drives the same controls.
+    subscribe: (fn) => { listeners.add(fn); fn(state, { failuresOnly }); return () => listeners.delete(fn); },
+    pause: () => api.testsPause(!state.paused),
+    setFailuresOnly,
+    pick: onPick,
+    // For opening a folder: only when asked for, trusted and not already running.
+    auto: () => settings()['tests.enabled'] && settings()['tests.autoStart'] && trusted() && !state.on && toggle(),
     runAll: () => (state.on ? api.testsRunAll() : toggle()),
+    runIntegration,
+    run,
+    cancel: (ids) => api.testsCancel(ids).catch((err) => report(clean(err))),
+    // The window asks for the tests a page at a time, and for one result in full.
+    query: (params) => api.testsQuery(params),
+    inspect: (key, source) => api.testsInspect(key, source),
+    ci: (force) => api.testsCi(force),
+    quarantine: (items) => api.testsQuarantine(items).catch((err) => { report(clean(err)); return 0; }),
+    release: (keys) => api.testsRelease(keys).catch((err) => { report(clean(err)); return 0; }),
+    exportJunit: () => api.testsJunit().then((file) => report(`Report saved to ${file}`), (err) => report(clean(err))),
+    copy: (text) => api.copyText(text).then(() => report('Copied')),
+    current: () => state,
     reset: () => { state = { on: false }; sent.clear(); draw(); },
   };
 }

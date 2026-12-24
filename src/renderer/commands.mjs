@@ -1,17 +1,18 @@
 // Every command in one place: the palette lists them and the keyboard runs them.
 import { fuzzy } from './explorer.mjs';
+import { eventKey, resolveBindings } from './keybindings.mjs';
 
 const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
-export function keyOf(e) {
-  const name = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5)
-    : { Backquote: '`', Comma: ',', Period: '.', Slash: '/', Backslash: '\\' }[e.code] ?? e.key;
-  return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta', name].filter(Boolean).join('+');
-}
+export const keyOf = eventKey;
 
 export function createCommands() {
   const commands = [];
-  let overrides = {};
+  let legacy = {}; // the older `keybindings` setting
+  let entries = []; // the person's keybindings.json
+  let resolved = { bindings: [], problems: [] };
+  let contextOf = () => false; // for the conditions the keyboard cannot tell from the event: debugging
+  const rebind = () => { resolved = resolveBindings(commands, legacy, entries); };
   const dialog = el('dialog', { id: 'palette' });
   dialog.setAttribute('aria-label', 'Command palette');
   const input = el('input', { placeholder: 'Type a command', spellcheck: false });
@@ -23,7 +24,16 @@ export function createCommands() {
   let shown = [];
   let selected = 0;
 
-  const keyFor = (c) => overrides[c.id] ?? c.key ?? '';
+  // The shortcut shown for a command: its first binding.
+  const keyFor = (c) => resolved.bindings.find((b) => b.id === c.id)?.key ?? '';
+  // A binding can be limited to where the key is pressed: 'editor' (in a code editor) or '!editor', or to
+  // whether a program is being debugged.
+  const allowed = (when, e) => {
+    if (!when) return true;
+    if (when === 'debugging' || when === '!debugging') return contextOf('debugging') === (when === 'debugging');
+    const inEditor = !!e.target?.closest?.('.cm-editor');
+    return when === 'editor' ? inEditor : !inEditor;
+  };
 
   function draw() {
     const q = input.value.trim();
@@ -49,7 +59,11 @@ export function createCommands() {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') selected = Math.min(selected + 1, shown.length - 1);
     else if (e.key === 'ArrowUp') selected = Math.max(selected - 1, 0);
-    else if (e.key === 'Enter' && shown[selected]) return run(shown[selected]);
+    else if (e.key === 'Enter' && shown[selected]) {
+      // The key must not go on to press whatever button gets focus when the palette closes.
+      e.preventDefault();
+      return run(shown[selected]);
+    }
     else return;
     e.preventDefault();
     draw();
@@ -60,8 +74,10 @@ export function createCommands() {
   window.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
     const key = keyOf(e);
-    if (!/^(Ctrl|Alt|Meta)\+|^F\d/.test(key)) return;
-    const command = commands.find((c) => keyFor(c) === key);
+    if (!/^(Ctrl|Alt|Meta)\+|^(Shift\+)?F\d/.test(key)) return;
+    // The last binding wins, so what the person wrote beats what the app came with.
+    const hit = resolved.bindings.findLast((b) => b.key === key && allowed(b.when, e));
+    const command = hit && commands.find((c) => c.id === hit.id);
     // In a terminal, keys belong to the shell unless the command says otherwise.
     if (!command || (e.target.closest?.('.term') && !command.inTerminal)) return;
     e.preventDefault();
@@ -70,12 +86,20 @@ export function createCommands() {
   }, true);
 
   return {
-    add: (...list) => commands.push(...list),
-    all: () => commands.map((c) => ({ id: c.id, title: c.title, key: c.key ?? '' })),
-    setOverrides: (next) => { overrides = next; },
+    add: (...list) => { commands.push(...list); rebind(); },
+    /** Tells the keyboard what is true now (debugging), for bindings with a condition on it. */
+    context: (fn) => { contextOf = fn; },
+    all: () => commands.map((c) => ({ id: c.id, title: c.title, key: c.key ?? '', when: c.when ?? '' })),
+    // Every shortcut now in force, and what was wrong in the files that set them.
+    bindings: () => resolved.bindings,
+    problems: () => resolved.problems,
+    setEntries: (next) => { entries = Array.isArray(next) ? next : []; rebind(); },
+    has: (id) => commands.some((c) => c.id === id),
+    run: (id) => commands.find((c) => c.id === id)?.run(),
+    setOverrides: (next) => { legacy = next ?? {}; rebind(); },
     keyFor,
     // Whether the terminal should leave this key to the app.
-    takes: (e) => commands.some((c) => c.inTerminal && keyFor(c) === keyOf(e)),
-    open: () => { input.value = ''; selected = 0; draw(); dialog.showModal(); input.focus(); },
+    takes: (e) => { const key = keyOf(e); return resolved.bindings.some((b) => b.key === key && commands.find((c) => c.id === b.id)?.inTerminal); },
+    open: (initial = '') => { input.value = initial; selected = 0; draw(); dialog.showModal(); input.focus(); },
   };
 }

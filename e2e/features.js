@@ -216,10 +216,20 @@ const endOfLine = async (page, name, n) => {
   await page.keyboard.press('Enter');
   await page.waitForSelector('#settings[open]');
   await page.fill('#settings input[name="editor.fontSize"]', '18');
-  await page.locator('#settings label', { hasText: 'Toggle terminal panel' }).locator('input').fill('Ctrl+J');
   await page.screenshot({ path: path.join(__dirname, '..', 'dist', 'settings.png') });
   await page.click('#settings .primary');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.cm-editor')).fontSize === '18px');
+  // Shortcuts are changed in their own window.
+  await page.keyboard.press('Control+Shift+P');
+  await page.keyboard.type('Open keyboard shortcuts');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#shortcuts[open]');
+  await page.fill('#shortcuts input[type=search]', 'toggle terminal panel');
+  await page.locator('#shortcuts tbody tr', { hasText: 'Toggle terminal panel' }).locator('button[title="Change the shortcut"]').click();
+  await page.keyboard.press('Control+j');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /Ctrl\+J/.test(document.querySelector('#shortcuts tbody')?.textContent ?? ''));
+  await page.click('#shortcuts .actions .primary');
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press('Control+j');
   await page.waitForSelector('#panel:not([hidden]) .term-tab');

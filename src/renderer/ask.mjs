@@ -3,11 +3,12 @@ import { fuzzy } from './explorer.mjs';
 
 const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
-// items: [{ label, detail, value }]. With no items it asks for text. Resolves null when dismissed.
-export function ask(title, items) {
+// items: [{ label, detail, value }]. With no items it asks for text, which may start filled in.
+// Resolves null when dismissed.
+export function ask(title, items, initial = '') {
   const dialog = el('dialog', { className: 'ask' });
   dialog.setAttribute('aria-label', title);
-  const input = el('input', { placeholder: title, spellcheck: false });
+  const input = el('input', { placeholder: title, spellcheck: false, value: initial });
   input.setAttribute('aria-label', title);
   const list = el('ul');
   dialog.append(input, list);
@@ -41,6 +42,7 @@ export function ask(title, items) {
     draw();
     dialog.showModal();
     input.focus();
+    input.select();
   });
 }
 
@@ -158,5 +160,23 @@ export function pickFolder(api, start) {
     dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
     dialog.showModal();
     enter(start);
+  });
+}
+
+// A window of plain information: a heading and short paragraphs, closed with a button or Escape.
+export function infoBox(title, paragraphs) {
+  const dialog = el('dialog', { className: 'confirm info' });
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-label', title);
+  const ok = el('button', { textContent: 'OK', className: 'yes' });
+  ok.addEventListener('click', () => dialog.close());
+  const actions = el('div', { className: 'actions' });
+  actions.append(ok);
+  dialog.append(el('h2', { textContent: title }), ...paragraphs.map((p) => el('p', { textContent: p })), actions);
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(); });
+    dialog.showModal();
+    ok.focus();
   });
 }

@@ -2,8 +2,8 @@
 import { EditorView, keymap } from '@codemirror/view';
 import { Compartment, Prec } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
-import { sql as sqlLanguage, PostgreSQL } from '@codemirror/lang-sql';
-import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import { sql as sqlLanguage, PostgreSQL, SQLite } from '@codemirror/lang-sql';
+import { editorTheme } from './theme.mjs';
 import { codicon } from './icons.mjs';
 import { button, clean, clickable, el, empty, into } from './gitui.mjs';
 
@@ -79,6 +79,7 @@ export function dbTool(body, ctx) {
   body.append(top, el('div', { className: 'db-body' }, nav, main));
 
   let at = null; // the connection in use
+  const dialect = () => (at?.kind === 'sqlite' ? SQLite : PostgreSQL);
   let tree = null;
   let turn = 0;
   let editors = [];
@@ -98,12 +99,12 @@ export function dbTool(body, ctx) {
     at = null;
     dispose();
     nav.hidden = true;
-    top.replaceChildren(el('strong', { textContent: 'Database connections' }), el('small', { className: 'summary', textContent: 'Postgres' }), el('span', { className: 'spacer' }), button({ icon: 'add', text: 'New connection', primary: true, run: () => form() }));
+    top.replaceChildren(el('strong', { textContent: 'Database connections' }), el('small', { className: 'summary', textContent: 'Postgres and SQLite' }), el('span', { className: 'spacer' }), button({ icon: 'add', text: 'New connection', primary: true, run: () => form() }));
     await into(main, async () => {
       const list = await db('list');
       if (!list.length) return empty('No connections yet. Add one to begin.');
       return el('ul', { className: 'tool-list' }, ...list.map((c) => {
-        const row = clickable(el('li', { className: 'kube-context' }, codicon('database'), el('div', {}, el('strong', { textContent: c.name }), el('small', { textContent: `${c.user}@${c.host}:${c.port}/${c.database}` })),
+        const row = clickable(el('li', { className: 'kube-context' }, codicon('database'), el('div', {}, el('strong', { textContent: c.name }), el('small', { textContent: c.kind === 'sqlite' ? c.file : `${c.user}@${c.host}:${c.port}/${c.database}` })),
           button({ icon: 'edit', title: `Edit ${c.name}`, run: () => form(c) }),
           button({ icon: 'trash', title: `Delete ${c.name}`, run: async () => { if (await ctx.confirm(`Delete the connection "${c.name}" and its saved password? The database is not touched.`, { ok: 'Delete', danger: true })) { await db('remove', c.id); connections(); } } })), () => open(c));
         row.dataset.connection = c.name;
@@ -118,7 +119,12 @@ export function dbTool(body, ctx) {
       input.setAttribute('aria-label', label);
       return [input, el('label', { className: 'db-field' }, el('span', { textContent: label }), input)];
     };
+    const kind = el('select', {}, ...[['postgres', 'PostgreSQL server'], ['sqlite', 'SQLite file']].map(([v, t]) => el('option', { value: v, textContent: t })));
+    kind.setAttribute('aria-label', 'Type');
+    kind.value = c.kind ?? 'postgres';
+    kind.disabled = !!c.id; // a connection keeps its kind
     const [name, a] = field('Name', c.name, 'text', 'e.g. local nga');
+    const [file, sqliteFile] = field('File', c.file, 'text', '/path/to/data.db');
     const [host, b] = field('Host', c.host ?? 'localhost');
     const [port, d] = field('Port', c.port ?? 5432, 'number');
     const [database, f] = field('Database', c.database ?? 'postgres');
@@ -128,12 +134,17 @@ export function dbTool(body, ctx) {
     ssl.setAttribute('aria-label', 'Encryption');
     ssl.value = c.ssl ?? 'disable';
     const error = el('p', { className: 'bad' });
-    const node = el('form', { className: 'connect db-form' }, el('h2', { textContent: c.id ? `Edit ${c.name}` : 'New connection' }), a, b, d, f, g, h, el('label', { className: 'db-field' }, el('span', { textContent: 'Encryption' }), ssl), error,
+    const server = [b, d, f, g, h, el('label', { className: 'db-field' }, el('span', { textContent: 'Encryption' }), ssl)];
+    const node = el('form', { className: 'connect db-form' }, el('h2', { textContent: c.id ? `Edit ${c.name}` : 'New connection' }), el('label', { className: 'db-field' }, el('span', { textContent: 'Type' }), kind), a, sqliteFile, ...server, error,
       el('div', { className: 'pull-actions' }, el('button', { className: 'text primary', textContent: 'Save' }), button({ text: 'Cancel', run: connections })));
+    const shape = () => { sqliteFile.hidden = kind.value !== 'sqlite'; for (const row of server) row.hidden = kind.value === 'sqlite'; };
+    kind.addEventListener('change', shape);
+    shape();
     node.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        const { kept } = await db('save', { id: c.id, name: name.value, host: host.value, port: port.value, database: database.value, user: user.value, password: password.value, ssl: ssl.value });
+        const { kept } = await db('save', kind.value === 'sqlite' ? { kind: 'sqlite', id: c.id, name: name.value, file: file.value }
+          : { id: c.id, name: name.value, host: host.value, port: port.value, database: database.value, user: user.value, password: password.value, ssl: ssl.value });
         ctx.report(kept ? 'Connection saved' : 'Saved. This system has no keyring, so the password is forgotten when the app closes');
         connections();
       } catch (err) {
@@ -165,13 +176,14 @@ export function dbTool(body, ctx) {
     const lock = !at.writable ? button({ icon: 'lock', text: 'Read-only', title: at.lockable ? 'Allow changes until the app closes' : 'Your organisation decides this', className: 'kube-lock', run: async () => {
       if (!at.lockable) return ctx.report('Your organisation decides which databases can be changed');
       // A forwarded port makes any database look local, so say what is really known.
-      if (local()) { if (!(await ctx.confirm(`Allow changes to "${at.name}" until the app closes? Check this is not a forwarded port to a shared database.`, { ok: 'Allow', danger: true }))) return; }
+      if (at.kind === 'sqlite') { if (!(await ctx.confirm(`Allow changes to the file ${at.file} until the app closes? Changes are written to it at once, and a copy is not made.`, { ok: 'Allow', danger: true }))) return; }
+      else if (local()) { if (!(await ctx.confirm(`Allow changes to "${at.name}" until the app closes? Check this is not a forwarded port to a shared database.`, { ok: 'Allow', danger: true }))) return; }
       else if ((await ctx.ask(`This is ${at.host}. Type ${at.name} to allow changes`)) !== at.name) return ctx.report('That was not the name, so nothing changed');
       at.writable = await db('unlock', at.id, true);
       ctx.report(`Changes to ${at.name} are allowed until the app closes`);
       drawTop();
     } }) : button({ icon: 'unlock', text: 'Changes allowed', title: 'Make it read-only again', className: 'kube-lock open', run: async () => { if (!(await leaveRows())) return; pending = 0; at.writable = await db('unlock', at.id, false); ctx.report(`${at.name} is read-only again`); drawTop(); query(); } });
-    top.replaceChildren(button({ icon: 'database', text: at.name, title: 'Switch connection', run: connections }), el('small', { textContent: `Postgres ${tree.version.split(' ')[0]}` }), lock, el('span', { className: 'spacer' }),
+    top.replaceChildren(button({ icon: 'database', text: at.name, title: 'Switch connection', run: connections }), el('small', { textContent: `${at.kind === 'sqlite' ? 'SQLite' : 'Postgres'} ${tree.version.split(' ')[0]}` }), lock, el('span', { className: 'spacer' }),
       button({ icon: 'new-file', text: 'SQL', title: 'Write a query', run: async () => { if (await leaveRows()) query(); } }),
       button({ icon: 'law', title: 'Changes made to this database', run: () => ctx.open('dbaudit', { database: at.name }) }),
       button({ icon: 'refresh', title: 'Reload the table list', run: async () => { try { tree = await db('tree', at.id); drawNav(); } catch (err) { report(err); } } }));
@@ -305,9 +317,9 @@ export function dbTool(body, ctx) {
         key: e.type === 'insert' ? undefined : Object.fromEntries(keys.map((k) => [k, row[col.indexOf(k)]])),
         old: e.type === 'update' ? Object.fromEntries(Object.keys(e.set).map((k) => [k, row[col.indexOf(k)]])) : undefined,
       }));
-      const statements = await db('statements', schema, name, list).catch((err) => (report(err), null));
+      const statements = await db('reviewStatements', at.id, schema, name, list).catch((err) => (report(err), null));
       if (!statements) return;
-      const readable = statements.map((s) => s.text.replace(/\$(\d+)/g, (_m, n) => (s.values[n - 1] === null ? 'NULL' : `'${String(s.values[n - 1]).replaceAll("'", "''")}'`))).join(';\n');
+      const readable = statements.map((s) => s.text.replace(/[$?](\d+)/g, (_m, n) => (s.values[n - 1] === null ? 'NULL' : `'${String(s.values[n - 1]).replaceAll("'", "''")}'`))).join(';\n');
       const shown = readable.length > 1500 ? `${readable.slice(0, 1500)}\n…` : readable;
       if (!(await ctx.confirm(`Save to "${at.name}"?\n\n${shown}`, { ok: 'Save', danger: list.some((e) => e.type === 'delete') }))) return;
       try {
@@ -350,7 +362,7 @@ export function dbTool(body, ctx) {
   function names() {
     const out = {};
     for (const [schema, table, column] of tree.columns) {
-      for (const key of [`${schema}.${table}`, ...(schema === 'public' ? [table] : [])]) (out[key] ??= []).push(column);
+      for (const key of [`${schema}.${table}`, ...(schema === 'public' || (at?.kind === 'sqlite' && schema === 'main') ? [table] : [])]) (out[key] ??= []).push(column);
     }
     return out;
   }
@@ -370,7 +382,7 @@ export function dbTool(body, ctx) {
     const stop = button({ icon: 'debug-stop', text: 'Stop', run: () => db('cancel', running) });
     stop.hidden = true;
     const bar = el('div', { className: 'tool-bar' }, runButton, stop,
-      button({ text: 'Explain', title: 'Show how Postgres will run it', run: () => plan(false) }), button({ text: 'Analyze', title: 'Run it read-only and measure each step', run: () => plan(true) }),
+      button({ text: 'Explain', title: 'Show how the database will run it', run: () => plan(false) }), button({ text: 'Analyze', title: 'Run it read-only and measure each step', run: () => plan(true) }),
       button({ icon: 'history', title: 'Earlier queries', run: async () => {
         const pick = await ctx.ask('Earlier queries', history().map((h) => ({ label: h.replace(/\s+/g, ' ').slice(0, 120), value: h })));
         if (pick) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: pick } });
@@ -381,8 +393,8 @@ export function dbTool(body, ctx) {
 
     const language = new Compartment();
     const editor = new EditorView({ doc: text, parent: holder, extensions: [
-      Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { run(); return true; } }])), basicSetup, vscodeDark,
-      language.of(sqlLanguage({ dialect: PostgreSQL, schema: names(), upperCaseKeywords: false })),
+      Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { run(); return true; } }])), basicSetup, editorTheme(),
+      language.of(sqlLanguage({ dialect: dialect(), schema: names(), upperCaseKeywords: false })),
       EditorView.updateListener.of((u) => { if (u.docChanged) sqlText = u.state.doc.toString(); }),
     ] });
     editors.push(editor);
@@ -412,7 +424,7 @@ export function dbTool(body, ctx) {
         result = found.columns.length ? found : null;
         note.textContent = `${found.columns.length ? `${found.rows.length}${found.more ? '+' : ''} rows` : `${found.command ?? 'Done'}, ${found.count ?? 0} rows`} in ${found.ms} ms`;
         out.replaceChildren(found.columns.length ? grid(found.columns, found.rows) : empty('Done.'), found.more ? el('p', { className: 'intro', textContent: 'Only the first 1,000 rows are shown.' }) : '');
-        if (/^\s*(create|drop|alter)\b/i.test(statement)) { tree = await db('tree', at.id); drawNav(); editor.dispatch({ effects: language.reconfigure(sqlLanguage({ dialect: PostgreSQL, schema: names(), upperCaseKeywords: false })) }); }
+        if (/^\s*(create|drop|alter)\b/i.test(statement)) { tree = await db('tree', at.id); drawNav(); editor.dispatch({ effects: language.reconfigure(sqlLanguage({ dialect: dialect(), schema: names(), upperCaseKeywords: false })) }); }
       } catch (err) {
         note.textContent = '';
         show(err);
@@ -429,11 +441,13 @@ export function dbTool(body, ctx) {
       try {
         const found = await db('plan', at.id, statement, analyze);
         const total = found.Plan['Total Cost'] || 1;
+        // SQLite has no costs, only the steps it takes.
+        const costed = found.Plan['Total Cost'] !== undefined;
         const node = (p) => el('li', {}, el('div', {}, el('strong', { textContent: p['Node Type'] }), p['Relation Name'] ? ` on ${p['Relation Name']}` : '', p['Index Name'] ? ` using ${p['Index Name']}` : '',
-          el('small', { textContent: ` cost ${p['Total Cost']}, about ${p['Plan Rows']} rows${analyze ? `; actually ${p['Actual Rows']} rows in ${p['Actual Total Time']} ms` : ''}` }),
-          el('i', { className: 'db-cost', style: `width:${Math.max(2, (p['Total Cost'] / total) * 120)}px` }), p.Filter ? el('small', { className: 'db-filter', textContent: `Filter: ${p.Filter}` }) : ''),
+          costed && el('small', { textContent: ` cost ${p['Total Cost']}, about ${p['Plan Rows']} rows${analyze ? `; actually ${p['Actual Rows']} rows in ${p['Actual Total Time']} ms` : ''}` }),
+          costed && el('i', { className: 'db-cost', style: `width:${Math.max(2, (p['Total Cost'] / total) * 120)}px` }), p.Filter ? el('small', { className: 'db-filter', textContent: `Filter: ${p.Filter}` }) : ''),
         p.Plans ? el('ul', {}, ...p.Plans.map(node)) : '');
-        note.textContent = analyze ? `Ran in ${found['Execution Time']} ms` : 'Estimated plan';
+        note.textContent = !costed ? 'Query plan' : analyze ? `Ran in ${found['Execution Time']} ms` : 'Estimated plan';
         out.replaceChildren(el('ul', { className: 'db-plan' }, node(found.Plan)));
       } catch (err) {
         note.textContent = '';

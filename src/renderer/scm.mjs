@@ -1,8 +1,8 @@
 // Source control: changes, commit graph, file history, branches, stashes and tags.
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { MergeView } from '@codemirror/merge';
-import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import { createCompare } from './compare.mjs';
+import { editorTheme } from './theme.mjs';
 import { codicon, fileIcon } from './icons.mjs';
 import { langOf } from './editor.mjs';
 import { lanes } from './gitgraph.mjs';
@@ -12,12 +12,12 @@ import { drawLanes, refBadges } from './graphview.mjs';
 
 const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
+// Both sides, or inline, with next and previous change: see compare.mjs.
 export function createDiff(path, { before, after }, parent) {
-  const extensions = [lineNumbers(), vscodeDark, langOf(path)[1](), EditorState.readOnly.of(true), EditorView.editable.of(false)];
-  return new MergeView({ a: { doc: before, extensions }, b: { doc: after, extensions }, parent, collapseUnchanged: { margin: 3, minSize: 6 } });
+  return createCompare(parent, { path, before, after });
 }
 
-export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved, onTool, onFolder, onAi, currentFile, report }) {
+export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved, onTool, onFolder, onAi, currentFile, report, extras = () => ({}) }) {
   const $ = (selector) => view.querySelector(selector);
   const message = $('#commit-message');
   const commitButton = $('#commit');
@@ -110,13 +110,14 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
     const li = item({
       icon: fileIcon(change.path), name: nameOf(change.path), detail: dirOf(change.path), badge: letter, title: change.path, onClick: show,
       actions: [
+        change.conflict && action('git-merge', 'Resolve in the merge editor', () => onTool('merge', { path: change.path })),
         action('go-to-file', 'Open file', () => onOpen(change.path)),
         !change.conflict && change.index !== '?' && action('list-selection', staged ? 'Unstage single lines' : 'Stage single lines', () => onTool('lines', { path: change.path, staged })),
         group === 'changes' && action('discard', 'Discard changes', () => discard(change)),
         staged ? action('remove', 'Unstage', () => act('Unstage', () => git('unstage', change.path)))
           : action('add', 'Stage', () => act('Stage', () => git('stage', change.path))),
       ].filter(Boolean),
-      menuItems: () => [['Open changes', show], ['Open file', () => onOpen(change.path)], ['File history', () => showFile(change.path, true)], ['Visual file history', () => onTool('history', { path: change.path })],
+      menuItems: () => [change.conflict && ['Resolve in the merge editor', () => onTool('merge', { path: change.path })], ['Open changes', show], ['Open file', () => onOpen(change.path)], ['File history', () => showFile(change.path, true)], ['Visual file history', () => onTool('history', { path: change.path })],
         ['Copy path', () => api.copyText(change.path)]],
     });
     li.classList.add('change', `git-${letter}`);
@@ -144,10 +145,38 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
     $('#ahead').textContent = state?.ahead || '';
     $('#git-pull').setAttribute('aria-label', `Pull${state?.behind ? `, ${state.behind} behind` : ''}`);
     $('#git-push').setAttribute('aria-label', `Push${state?.ahead ? `, ${state.ahead} ahead` : ''}`);
-    $('#operation').hidden = !state?.operation;
+    $('#operation').hidden = !state?.operation || state.operation === 'bisect';
     $('#op-skip').hidden = state?.operation === 'merge';
+    drawBisect();
     $('#operation span').textContent = state?.operation ? `A ${state.operation} is in progress` : '';
   }
+
+  // ---- bisect ----
+  // Finding the commit that broke something: each commit is marked good or bad until one is left.
+  async function drawBisect() {
+    const bar = $('#bisect');
+    const bisecting = state?.operation === 'bisect' ? await git('bisectState').catch(() => null) : null;
+    bar.hidden = !bisecting?.active;
+    if (!bisecting?.active) return;
+    const label = bisecting.done ? `${bisecting.culprit.slice(0, 7)} is the first bad commit: ${bisecting.culpritSubject}`
+      : bisecting.bad && bisecting.good.length ? `Bisecting: about ${bisecting.steps} more ${bisecting.steps === 1 ? 'step' : 'steps'}. Testing ${bisecting.head.slice(0, 7)}: ${bisecting.subject}`
+        : 'Mark this commit good or bad to begin';
+    bar.querySelector('span').textContent = label;
+    bar.querySelector('span').title = label;
+    for (const b of bar.querySelectorAll('[data-verdict]')) b.hidden = bisecting.done;
+  }
+  for (const button of view.querySelectorAll('#bisect [data-verdict]')) {
+    // Marking the last commit does not move HEAD, so the panel would not notice; the bar is drawn again after each answer.
+    button.addEventListener('click', async () => {
+      await act(`Mark ${button.dataset.verdict}`, async () => {
+        const { culprit } = await git('bisectMark', button.dataset.verdict);
+        if (culprit) report(`Found it: ${culprit.slice(0, 7)} is the first bad commit`);
+      });
+      await drawBisect();
+    });
+  }
+  $('#bisect-stop').addEventListener('click', async () => { await act('Stop bisecting', () => git('bisectReset')); await drawBisect(); });
+  $('#git-init').addEventListener('click', () => extras().init());
 
   // ---- history ----
   const commitMenu = (c) => () => [
@@ -245,6 +274,36 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
     await act('Delete branch', () => git('deleteBranch', name, false).catch((err) => { unmerged = /not fully merged/.test(err.message); throw err; }));
     if (unmerged && (await confirmBox(`"${name}" has commits that are not merged anywhere. Delete it anyway? You can undo this right afterwards.`, { ok: 'Delete anyway', danger: true }))) act('Delete branch', () => git('deleteBranch', name, true));
   }
+  // Branch work beyond switching: renaming, publishing, what a branch follows, the remote's copy, a detached checkout.
+  const branchTools = {
+    async rename(name) {
+      const to = await ask(`Rename "${name}" to`, null, name);
+      if (to && to !== name) act('Rename branch', () => git('renameBranch', name, to));
+    },
+    async publish(name) {
+      const remotes = await git('remotes');
+      let remote;
+      if (remotes.length > 1) {
+        remote = await ask('Publish to which remote?', remotes.map((r) => ({ label: r, value: r })));
+        if (!remote) return;
+      }
+      act('Publish branch', () => git('publishBranch', remote, name));
+    },
+    async follow(name) {
+      const remote = history.branches.filter((b) => b.remote);
+      if (!remote.length) return report('There are no remote branches. Fetch first');
+      const up = await ask(`Make "${name}" follow`, remote.map((b) => ({ label: b.name, value: b.name })));
+      if (up) act('Follow a remote branch', () => git('setUpstream', name, up));
+    },
+    unfollow: (name) => act('Stop following the remote branch', () => git('unsetUpstream', name)),
+    async deleteRemote(fullName) {
+      const slash = fullName.indexOf('/');
+      const remote = fullName.slice(0, slash);
+      const branch = fullName.slice(slash + 1);
+      if (await confirmBox(`Delete "${branch}" from ${remote}? Other people lose it too.`, { ok: 'Delete from remote', danger: true })) act('Delete remote branch', () => git('deleteRemoteBranch', remote, branch));
+    },
+    detach: (name) => act(`Check out ${name} (no branch)`, () => git('checkoutDetached', name)),
+  };
   const goTo = (b) => act(`Switch to ${b.name}`, () => git('switchBranch', b.name, { remote: b.remote }));
   const mergeIn = async (name) => (await confirmBox(`Merge "${name}" into ${state.branch}?`, { ok: 'Merge' })) && act('Merge', () => git('merge', name));
 
@@ -256,7 +315,12 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
         menuItems: () => [!b.current && ['Switch', () => goTo(b)], !b.current && ['Merge into current', () => mergeIn(b.name)],
           !b.current && ['Rebase current onto this', () => rebaseOnto(b.name)], !b.current && ['Compare with current', () => onTool('compare', { from: 'HEAD', to: b.name })],
           !b.current && ['Open in a new worktree', () => addWorktree(b.name)],
-          ['Copy name', () => api.copyText(b.name)], !b.current && !b.remote && ['Delete…', () => removeBranch(b.name)]],
+          !b.remote && ['Rename…', () => branchTools.rename(b.name)],
+          !b.remote && (b.upstream ? ['Stop following ' + b.upstream, () => branchTools.unfollow(b.name)] : ['Publish branch', () => branchTools.publish(b.name)]),
+          !b.remote && ['Follow a remote branch…', () => branchTools.follow(b.name)],
+          !b.current && ['Check out, with no branch', () => branchTools.detach(b.name)],
+          ['Copy name', () => api.copyText(b.name)], !b.current && !b.remote && ['Delete…', () => removeBranch(b.name)],
+          b.remote && ['Delete from the remote…', () => branchTools.deleteRemote(b.name)]],
       });
       li.classList.toggle('current', b.current);
       li.dataset.branch = b.name;
@@ -317,13 +381,29 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
   }
 
   // ---- refresh ----
-  async function refresh() {
+  // One refresh runs at a time (each spawns several git processes). A call made meanwhile
+  // is folded into a single follow-up run, so a slow repository cannot pile them up.
+  let running = null;
+  let again = false;
+  function refresh() {
+    if (running) { again = true; return running; }
+    running = (async () => {
+      try {
+        do { again = false; await refreshOnce(); } while (again);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  }
+  async function refreshOnce() {
     state = (await api.git('snapshot').catch(() => null)) ?? null;
     const next = JSON.stringify(state);
     if (next !== drawn) {
       drawn = next;
       $('#scm-summary').textContent = !state ? 'No git repository here, or the folder is not trusted.' : state.changes.length ? '' : 'No changes.';
       view.classList.toggle('no-repo', !state);
+      $('#git-init').hidden = !!state;
       const badge = document.getElementById('scm-badge');
       badge.hidden = !state?.changes.length;
       badge.textContent = state?.changes.length ?? '';
@@ -383,6 +463,22 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
     const note = await ask('Stash message (Enter to continue)');
     act('Stash', () => git('stashSave', note ?? ''));
   }
+  // Fetching by itself, every so often, while the window is showing and nothing else is going on.
+  let fetchTimer = null;
+  function setAutoFetch(enabled, seconds) {
+    clearInterval(fetchTimer);
+    fetchTimer = null;
+    if (!enabled) return;
+    const every = Math.max(30, Number(seconds) || 180) * 1000;
+    let last = Date.now();
+    fetchTimer = setInterval(async () => {
+      if (Date.now() - last < every || document.visibilityState !== 'visible' || busy || !state) return;
+      last = Date.now();
+      try {
+        if (await git('autoFetch')) refresh().catch(() => {});
+      } catch { /* offline, or a remote that wants a password: not worth saying every few minutes */ }
+    }, Math.min(every, 15000));
+  }
   const sync = { fetch: () => act('Fetch', () => git('fetch')), pull: () => act('Pull', () => git('pull')), push: () => act('Push', () => git('push')) };
 
   $('#switch-branch').addEventListener('click', switchPick);
@@ -390,6 +486,11 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
   $('#git-more').addEventListener('click', (e) => popup(menu, e, [
     ['Create branch…', newBranch],
     ['Rebase onto…', async () => { const n = await ask('Rebase onto', history.branches.filter((b) => !b.current).map((b) => ({ label: b.name, value: b.name }))); if (n) rebaseOnto(n); }],
+    ['Pull and merge', () => extras().pull('merge')],
+    ['Pull and rebase…', () => extras().pull('rebase')],
+    ['Start bisect…', () => extras().startBisect()],
+    ['Submodules…', () => extras().submodules()],
+    ['Clone a repository…', () => extras().clone()],
     ['Force push (safe)…', async () => (await confirmBox(`Replace "${state.branch}" on the remote with your version? It stops if someone else has pushed.`, { ok: 'Force push', danger: true })) && act('Force push', () => git('forcePush'))],
     ['Copy changes as patch', async () => { api.copyText(await git('patchOf', '')); report('Patch copied'); }],
     ['Save changes as patch file', () => savePatch('')],
@@ -423,7 +524,9 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
   $('#commit-filter').addEventListener('input', drawCommits);
 
   return {
-    refresh,
+    // Called from timers and buttons that cannot do anything with a failure (an untrusted folder, a
+    // repository that went away), so it never rejects.
+    refresh: () => refresh().catch(() => {}),
     act,
     undo,
     commitMenu,
@@ -431,6 +534,21 @@ export function createScm({ view, menu, api, onDiff, onOpen, onChanged, onMoved,
     state: () => state,
     showFile: (path) => { if (!view.hidden) showFile(path).catch(() => {}); },
     switchBranch: switchPick,
+    setAutoFetch,
+    renameBranch: () => (state?.branch ? branchTools.rename(state.branch) : report('Switch to a branch first')),
+    publishBranch: () => (state?.branch ? branchTools.publish(state.branch) : report('Switch to a branch first')),
+    followBranch: () => (state?.branch ? branchTools.follow(state.branch) : report('Switch to a branch first')),
+    async deleteRemoteBranch() {
+      const remote = history.branches.filter((b) => b.remote);
+      const name = remote.length ? await ask('Delete which branch from its remote?', remote.map((b) => ({ label: b.name, value: b.name }))) : null;
+      if (name) branchTools.deleteRemote(name);
+      else if (!remote.length) report('There are no remote branches. Fetch first');
+    },
+    async checkoutDetached() {
+      const tags = await git('tags').catch(() => []);
+      const name = await ask('Check out, with no branch', [...history.branches.map((b) => ({ label: b.name, detail: b.remote ? 'remote branch' : 'branch', value: b.name })), ...tags.map((t) => ({ label: t.name ?? t, detail: 'tag', value: t.name ?? t }))]);
+      if (name) branchTools.detach(name);
+    },
     ...sync,
     stash,
     reset: () => {

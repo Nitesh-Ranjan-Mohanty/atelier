@@ -219,6 +219,16 @@ aside.folded-tree #open-list { max-height: none; flex: 0 1 auto; }
 #results .count { margin-left: auto; padding: 0 6px; border-radius: 9px; background: #616161; color: #fff; font-size: 11px; line-height: 16px; }
 #results .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 #results mark { background: #623315; color: #fff; }
+#results[aria-busy="true"] { opacity: .6; }
+#results mark.old { background: #5a1d1d; text-decoration: line-through; }
+#results ins { background: #1e4d2b; color: #fff; text-decoration: none; }
+#results .row-action { display: none; flex: none; width: 20px; height: 20px; padding: 0; align-items: center; justify-content: center; }
+#results.replacing .row-action { display: inline-flex; }
+#results.static .row-action { display: none; }
+#results .file .count { margin-left: auto; }
+#results .file .count + .row-action { margin-left: 2px; }
+.cm-hint b { color: #fff; }
+.cm-hint .doc { margin-top: 4px; color: #9d9d9d; max-width: 480px; white-space: normal; }
 
 /* Dialogs: command palette and settings. */
 dialog { color: #ccc; background: #1f1f1f; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 8px 32px #000a; padding: 0; }
@@ -230,16 +240,8 @@ dialog::backdrop { background: #0006; }
 #palette li:hover { background: #2a2d2e; }
 #palette li.selected { background: #04395e; color: #fff; }
 #palette kbd { font: inherit; opacity: .6; }
-#settings { width: 620px; max-height: 80vh; }
-#settings form { padding: 4px 24px 16px; }
-#settings h2 { font-size: 15px; font-weight: 600; margin: 16px 0 8px; }
-#settings label { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 3px 0; }
-#settings label input:not([type=checkbox]) { width: 220px; flex: none; }
-#settings input:disabled { opacity: .5; }
-#settings .error { color: #f88070; }
-#settings .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-#settings .actions button, #trust button { width: auto; height: 26px; padding: 0 14px; border-radius: 2px; background: #313131; }
-#settings .actions .primary, #trust button { background: #0078d4; color: #fff; }
+/* The settings dialog is styled in settings.css. */
+#trust button { width: auto; height: 26px; padding: 0 14px; border-radius: 2px; background: #0078d4; color: #fff; }
 
 /* Source control. */
 #show-scm { position: relative; }
@@ -392,7 +394,6 @@ button[aria-pressed=true] { background: #37373d; }
 button.text[aria-pressed=true] { background: #04395e; color: #fff; }
 select { font: inherit; color: inherit; height: 24px; background: #313131; border: 1px solid #3c3c3c; border-radius: 3px; padding: 0 4px; }
 select:focus-visible { outline: 1px solid #0078d4; outline-offset: -1px; }
-#settings label select { width: 220px; flex: none; }
 .spacer { flex: 1; }
 .plus { color: #73c991; font-weight: 400; }
 .minus { color: #f88070; font-weight: 400; }
@@ -627,3 +628,44 @@ button.text.kube-lock { background: #5a3b1d; color: #fff; } button.text.kube-loc
 
 /* The editor font has no glyph for the marks around "unchanged lines". */
 .card .cm-collapsedLines::before, .card .cm-collapsedLines::after { content: '⋯'; }
+
+/* Debugging: breakpoints in the margin, the line the program stopped on, and the Debug window. */
+.cm-gutter.cm-bp-gutter { min-width: 16px; cursor: pointer; }
+.cm-bp-gutter .cm-gutterElement { display: flex; align-items: center; justify-content: center; }
+.cm-bp-gutter .cm-gutterElement:hover::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #e5141466; }
+.cm-bp { width: 10px; height: 10px; border-radius: 50%; background: #e51400; }
+.cm-debug-line { background: #ffd33d33 !important; box-shadow: inset 3px 0 0 #ffd33d; }
+.debug-body { display: flex; flex-direction: column; min-height: 0; }
+.debug-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; flex: 1; min-height: 120px; background: #3c3c3c; }
+.debug-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #1f1f1f; }
+.debug-pane h2 { margin: 0; padding: 4px 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #9d9d9d; }
+.debug-output { flex: 1; min-height: 80px; margin: 0; padding: 4px 10px; overflow: auto; white-space: pre-wrap; font: 12px/1.5 "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace; }
+.debug-output .out-err { color: #f48771; }
+.debug-output .out-debug { color: #9d9d9d; }
+.debug-pane > input { margin: 0 10px 8px; }
+.debug-stack .row.dim { opacity: .55; }
+.debug-stack .row.selected { background: #04395e; }
+.debug-vars ul { list-style: none; margin: 0; padding: 0 0 0 14px; }
+.debug-vars > li > ul { padding-left: 4px; }
+.debug-vars .var-head { display: flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 6px; cursor: default; white-space: nowrap; }
+.debug-vars .var-head:hover { background: #2a2d2e; }
+.debug-vars .gap { width: 16px; flex: none; }
+.debug-vars .name { color: #9cdcfe; }
+.debug-vars .val { overflow: hidden; text-overflow: ellipsis; color: #ce9178; }
+.debug-vars .val.number, .debug-vars .val.boolean { color: #b5cea8; }
+.debug-vars .val.undefined, .debug-vars .val.null { color: #808080; }
+.debug-vars .scope-name { font-weight: 600; color: #ccc; }
+
+/* Comments on a pull request. */
+.thread .comments { list-style: none; margin: 6px 0 0; padding: 0; }
+.thread .comment { margin: 0 0 6px; padding: 6px 8px; border-left: 2px solid #3c3c3c; background: #252526; }
+.thread .comment.reply { margin-left: 20px; }
+.thread .comment-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.thread .comment-head button { height: 20px; padding: 0 6px; font-size: 11px; }
+.thread .comment-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread .comment-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.thread .comment-form textarea { width: 100%; resize: vertical; }
+.thread .comment-where { display: flex; align-items: center; gap: 6px; }
+.thread .comment-where input:first-child { flex: 1; min-width: 0; }
+.thread .comment-where input[type=number] { width: 70px; }
+.db-field[hidden] { display: none; }

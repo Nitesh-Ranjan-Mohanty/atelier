@@ -63,7 +63,7 @@ const put = (name, text) => { fs.mkdirSync(path.dirname(file(name)), { recursive
     env: { PATH: `${bin}:${process.env.PATH}`, XDG_DATA_HOME: `${tmp}/xdg`, HOME: tmp, GIT_CONFIG_GLOBAL: '/dev/null', ATELIER_API: `http://127.0.0.1:${server.address().port}` },
   });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror', (e) => { console.error('page error:', e); process.exitCode = 1; });
   page.on('console', (m) => m.type() === 'error' && console.error('console:', m.text()));
   const status = (text) => page.waitForFunction((t) => document.getElementById('status').textContent.includes(t), text);

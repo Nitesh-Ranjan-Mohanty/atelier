@@ -3,6 +3,8 @@
 const os = require('node:os');
 const git = require('./git');
 const pro = require('./gitpro');
+const extra = require('./gitextra');
+const branchOps = require('./gitbranches');
 const { quiet, run, hash, refName } = require('./gitcore');
 
 // Everything that changes the repository is written to the audit log.
@@ -10,17 +12,18 @@ const CHANGES = new Set([
   'stage', 'stageAll', 'unstage', 'unstageAll', 'restore', 'commit', 'fetch', 'pull', 'push', 'switchBranch', 'createBranch', 'deleteBranch', 'merge',
   'createTag', 'deleteTag', 'checkout', 'cherryPick', 'revert', 'reset', 'abort', 'stashSave', 'stashApply', 'stashPop', 'stashDrop', 'followRestore',
   'worktreeAdd', 'worktreeRemove', 'worktreeLock', 'rebaseRun', 'rebaseOnto', 'resume', 'stageLines', 'composeCommit', 'patchApply', 'recoverFiles',
-  'undo', 'forcePush',
+  'undo', 'forcePush', 'init', 'submoduleUpdate', 'bisectStart', 'bisectMark', 'bisectReset', 'pullWith',
+  'renameBranch', 'publishBranch', 'setUpstream', 'unsetUpstream', 'deleteRemoteBranch', 'checkoutDetached',
 ]);
 // These move the branch, and can be undone by moving it back.
-const UNDOABLE = { commit: 'soft', composeCommit: 'soft', merge: 'keep', pull: 'keep', cherryPick: 'keep', revert: 'keep', reset: 'keep', rebaseRun: 'keep', rebaseOnto: 'keep', resume: 'keep' };
-const NAMES = { commit: 'commit', composeCommit: 'composed commits', merge: 'merge', pull: 'pull', cherryPick: 'cherry-pick', revert: 'revert', reset: 'reset', rebaseRun: 'rebase', rebaseOnto: 'rebase', resume: 'rebase', deleteBranch: 'branch deletion' };
+const UNDOABLE = { commit: 'soft', composeCommit: 'soft', merge: 'keep', pull: 'keep', pullWith: 'keep', cherryPick: 'keep', revert: 'keep', reset: 'keep', rebaseRun: 'keep', rebaseOnto: 'keep', resume: 'keep' };
+const NAMES = { commit: 'commit', composeCommit: 'composed commits', merge: 'merge', pull: 'pull', pullWith: 'pull', cherryPick: 'cherry-pick', revert: 'revert', reset: 'reset', rebaseRun: 'rebase', rebaseOnto: 'rebase', resume: 'rebase', deleteBranch: 'branch deletion' };
 // File contents and messages stay out of the audit log.
 const describe = (args) => args.filter((a) => typeof a === 'string' && a.length <= 200 && !a.includes('\n'));
 
 /** @param {{ audit: (entry: object) => void, rules: () => string[] }} deps */
 function createGitService({ audit, rules }) {
-  const operations = /** @type {Record<string, Function>} */ ({ ...git, ...pro.operations });
+  const operations = /** @type {Record<string, Function>} */ ({ ...git, ...pro.operations, ...extra.operations, ...branchOps.operations });
   let last = null; // the latest undoable step: { root, op, branch, before, after, deleted }
   let queue = Promise.resolve();
 
@@ -49,6 +52,8 @@ function createGitService({ audit, rules }) {
     const before = await where(root);
     const deleted = op === 'deleteBranch' ? await quiet(root, ['rev-parse', '-q', '--verify', `refs/heads/${args[0]}`]) : '';
     if (op === 'deleteBranch' && pro.matches(String(args[0]), rules())) throw new Error(`"${args[0]}" is protected`);
+    if (op === 'renameBranch' && pro.matches(String(args[0]), rules())) throw new Error(`"${args[0]}" is protected`);
+    if (op === 'deleteRemoteBranch' && pro.matches(String(args[1]), rules())) throw new Error(`"${args[1]}" is protected`);
     if (op === 'reset') await pro.guardRewrite(root, args[0], rules());
     if (op === 'rebaseRun' || op === 'rebaseOnto') await pro.guardRewrite(root, args[0], rules());
     if (op === 'commit' && args[1]?.amend && before.head) await pro.guardRewrite(root, 'HEAD^', rules()).catch((err) => { if (/protected/.test(err.message)) throw err; });

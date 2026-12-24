@@ -3,7 +3,7 @@
 const BY_EXT = {
   js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'react', tsx: 'react_ts', ts: 'typescript',
   json: 'json', go: 'go', py: 'python', css: 'css', scss: 'css', html: 'html', md: 'markdown',
-  yaml: 'yaml', yml: 'yaml', sql: 'database', sh: 'console', png: 'image', jpg: 'image', svg: 'image',
+  yaml: 'yaml', yml: 'yaml', sql: 'database', sh: 'console', png: 'image', jpg: 'image', svg: 'image', mmd: 'mermaid', mermaid: 'mermaid',
 };
 const BY_NAME = {
   'package.json': 'nodejs', 'package-lock.json': 'lock', 'go.sum': 'lock', 'readme.md': 'readme',

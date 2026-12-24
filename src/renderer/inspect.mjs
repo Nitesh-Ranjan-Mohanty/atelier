@@ -277,9 +277,10 @@ export function pullsTool(body, ctx) {
     token.setAttribute('aria-label', 'Token');
     const error = el('p', { className: 'bad', textContent: problem });
     const bitbucket = at.kind === 'bitbucket';
-    const form = el('form', { className: 'connect' }, el('h2', { textContent: `Connect to ${at.name}` }),
+    const form = el('form', { className: 'connect' }, el('h2', { textContent: `Connect to ${at.name} (${at.host})` }),
       el('p', { textContent: bitbucket ? 'Create an Atlassian API token with scopes for Bitbucket: read user, read repository, and read and write pull requests. Enter it with your Atlassian account email. For a repository access token, leave the email empty.'
-        : 'Create a fine-grained personal access token with read and write access to pull requests, and read access to checks.' }),
+        : at.kind === 'gitlab' ? 'Create a personal access token with the api scope (it reads and writes merge requests and comments), and enter it here. The email is not needed.'
+          : 'Create a fine-grained personal access token with read and write access to pull requests, and read access to checks.' }),
       bitbucket && user, token, error, el('button', { className: 'text primary', textContent: 'Connect' }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -302,11 +303,12 @@ export function pullsTool(body, ctx) {
 
   function row(p) {
     const builds = el('div', { className: 'builds' });
+    const thread = el('div', { className: 'thread' });
     const li = el('li', { className: 'pull' }, el('div', {}, codicon(p.draft ? 'git-pull-request-draft' : 'git-pull-request'), el('strong', { textContent: p.title }), el('small', { textContent: `#${p.id}` }), p.draft && el('span', { className: 'ref', textContent: 'draft' }),
       p.approvals > 0 && el('span', { className: 'ref good-bg', textContent: `${p.approvals} approved` }), p.changesRequested && el('span', { className: 'ref bad-bg', textContent: 'changes requested' })),
     el('small', { textContent: `${p.author}, ${p.from} → ${p.to}, ${ago(p.updated)}${p.comments ? `, ${p.comments} comments` : ''}` }),
     el('div', { className: 'pull-actions' }, button({ text: 'Open', run: () => ctx.openUrl(p.url) }), button({ text: 'Compare', run: () => ctx.act('Fetch', () => ctx.git('fetch')).then((ok) => ok && ctx.open('compare', { from: `origin/${p.to}`, to: `origin/${p.from}` })) }),
-      button({ text: 'Check out', run: () => checkout(p) }), button({ text: 'Builds', run: () => into(builds, async () => {
+      button({ text: 'Check out', run: () => checkout(p) }), button({ text: 'Comments', run: () => into(thread, () => discussion(p, thread)) }), button({ text: 'Builds', run: () => into(builds, async () => {
         const found = await ctx.api.pulls('builds', p.id);
         return found.length ? found.map((b) => clickable(el('span', { className: `build ${b.state}` }, codicon({ passed: 'pass', failed: 'error', running: 'sync' }[b.state]), ` ${b.name}: ${b.state}`), () => b.url && ctx.openUrl(b.url))) : empty('No builds.');
       }) }),
@@ -314,9 +316,33 @@ export function pullsTool(body, ctx) {
         if (!(await ctx.confirm(`Approve "${p.title}" (#${p.id}) on ${at.name}? The author will be told.`, { ok: 'Approve' }))) return;
         await ctx.act('Approve', () => ctx.api.pulls('approve', p.id));
         load();
-      } })), builds);
+      } })), builds, thread);
     li.dataset.pull = p.id;
     return li;
+  }
+
+  // The conversation on one pull request, and a box for adding to it, on a line of a file if wanted.
+  async function discussion(p, thread) {
+    const found = await ctx.api.pulls('comments', p.id);
+    const reload = () => into(thread, () => discussion(p, thread));
+    const rows = found.map((c) => el('li', { className: `comment${c.replyTo ? ' reply' : ''}`, 'data-comment': c.id },
+      el('div', { className: 'comment-head' }, el('strong', { textContent: c.author || 'someone' }), el('small', { textContent: ago(c.time) }),
+        c.path && button({ text: `${c.path}:${c.line ?? '?'}`, title: c.outdated ? 'On code that has changed since' : 'Open this file at this line', run: () => c.line && ctx.openFile(c.path, { line: c.line, col: 0, length: 0 }) }),
+        c.outdated && el('span', { className: 'ref', textContent: 'outdated' }), c.url && button({ icon: 'link-external', title: 'Open in the browser', run: () => ctx.openUrl(c.url) })),
+      el('div', { className: 'comment-body', textContent: c.body })));
+    const text = el('textarea', { placeholder: 'Write a comment', rows: 3 });
+    text.setAttribute('aria-label', 'Comment');
+    const file = el('input', { placeholder: 'File, to comment on a line (optional)', spellcheck: false });
+    file.setAttribute('aria-label', 'File to comment on');
+    const line = el('input', { type: 'number', min: 1, placeholder: 'Line' });
+    line.setAttribute('aria-label', 'Line to comment on');
+    const send = button({ text: 'Comment', primary: true, run: async () => {
+      const onLine = file.value.trim();
+      if (onLine && !(Number(line.value) >= 1)) return ctx.report('Give the line number as well');
+      const sent = await ctx.act('Comment', () => ctx.api.pulls('comment', p.id, { body: text.value, ...(onLine ? { path: onLine, line: Number(line.value) } : {}) }));
+      if (sent) reload();
+    } });
+    return [el('ul', { className: 'comments' }, ...(rows.length ? rows : [empty('No comments yet.')])), el('div', { className: 'comment-form' }, text, el('div', { className: 'comment-where' }, file, line, send))];
   }
 
   async function create() {
@@ -330,7 +356,7 @@ export function pullsTool(body, ctx) {
 
   const load = () => into(main, async () => {
     at = await ctx.api.pulls('remote');
-    if (!at) return empty('This repository has no Bitbucket Cloud or GitHub remote.');
+    if (!at) return empty('This repository has no GitHub, GitLab or Bitbucket remote. For a server your company runs, add it under “Self-hosted servers” in settings.');
     let all;
     try {
       all = await ctx.api.pulls('list');

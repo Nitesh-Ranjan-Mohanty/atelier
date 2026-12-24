@@ -4,7 +4,7 @@ import { EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { yaml } from '@codemirror/lang-yaml';
 import { MergeView } from '@codemirror/merge';
-import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import { editorTheme } from './theme.mjs';
 import { codicon } from './icons.mjs';
 import { ago, button, clean, clickable, el, empty, into } from './gitui.mjs';
 
@@ -561,7 +561,7 @@ export function kubeYamlTool(body, ctx, { context, resource, namespace, name, wr
   function edit(text) {
     clear();
     const fixed = !writable || (secret && !revealed);
-    editor = new EditorView({ doc: text, parent: main, extensions: [basicSetup, yaml(), vscodeDark, EditorState.readOnly.of(fixed), EditorView.updateListener.of((u) => { if (u.docChanged) review.disabled = u.state.doc.toString() === loaded; })] });
+    editor = new EditorView({ doc: text, parent: main, extensions: [basicSetup, yaml(), editorTheme(), EditorState.readOnly.of(fixed), EditorView.updateListener.of((u) => { if (u.docChanged) review.disabled = u.state.doc.toString() === loaded; })] });
     const review = button({ text: 'Review changes', primary: true, run: () => check() });
     review.disabled = text === loaded;
     bar.replaceChildren(el('small', { className: 'summary', textContent: `${context}${!writable ? ', read-only' : ''}` }), el('span', { className: 'spacer' }),
@@ -575,7 +575,7 @@ export function kubeYamlTool(body, ctx, { context, resource, namespace, name, wr
     try { result = await ctx.api.kube('preview', context, resource, namespace, name, text); } catch (err) { return ctx.report(clean(err)); }
     ctx.report('');
     clear();
-    const extensions = [lineNumbers(), yaml(), vscodeDark, EditorState.readOnly.of(true)];
+    const extensions = [lineNumbers(), yaml(), editorTheme(), EditorState.readOnly.of(true)];
     diff = new MergeView({ a: { doc: result.before, extensions }, b: { doc: result.after, extensions }, parent: main, collapseUnchanged: { margin: 3, minSize: 6 } });
     bar.replaceChildren(el('strong', { textContent: result.before === result.after ? 'This changes nothing' : `What will change on ${context}` }), el('span', { className: 'spacer' }), button({ text: 'Back', run: () => edit(text) }),
       button({ text: 'Save to cluster', primary: true, run: async () => {
@@ -598,6 +598,6 @@ export function kubeYamlTool(body, ctx, { context, resource, namespace, name, wr
 export function kubeTextTool(body, ctx, { text }) {
   const main = el('div', { className: 'kube-yaml' });
   body.append(main);
-  const editor = new EditorView({ doc: text, parent: main, extensions: [basicSetup, yaml(), vscodeDark, EditorState.readOnly.of(true)] });
+  const editor = new EditorView({ doc: text, parent: main, extensions: [basicSetup, yaml(), editorTheme(), EditorState.readOnly.of(true)] });
   return { dispose: () => editor.destroy() };
 }

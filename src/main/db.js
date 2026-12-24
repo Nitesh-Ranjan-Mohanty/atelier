@@ -1,11 +1,12 @@
 'use strict';
-// Postgres. Every operation opens its own connection, so nothing one query sets can affect the next.
+// Postgres and SQLite. Every operation opens its own connection, so nothing one query sets can affect the next.
 // Connections are read-only until a person allows changes: a port-forwarded production database
 // looks exactly like a local one, so the address is never taken as proof of anything.
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { fork } = require('node:child_process');
 const { Client } = require('pg');
 const { writeAtomic } = require('./store');
 
@@ -19,23 +20,38 @@ const quote = (name) => {
 };
 const relation = (schema, table) => `${quote(schema)}.${quote(table)}`;
 
-// The statement with comments and quoted text blanked, to see what kind of thing it is.
-function skeleton(sql) {
-  return String(sql).replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|\$([A-Za-z_]*)\$[\s\S]*?\$\1\$/g, ' ').trim().toLowerCase();
-}
-function classify(sql) {
-  const s = skeleton(sql);
-  const verb = /^\(*\s*([a-z]+)/.exec(s)?.[1] ?? '';
-  const writesInside = /\b(insert|update|delete|merge)\b/.test(s);
-  const reads = ['select', 'table', 'values', 'show', 'explain'].includes(verb) || (verb === 'with' && !writesInside);
-  const cursor = ['select', 'table', 'values'].includes(verb) && !/\binto\b/.test(s) || (verb === 'with' && !writesInside);
-  return {
-    verb, reads, cursor,
-    // Changes many rows at once, or removes a whole thing.
-    sweeping: verb === 'drop' || verb === 'truncate' || ((verb === 'update' || verb === 'delete') && !/\bwhere\b/.test(s)),
-    countable: ['insert', 'update', 'delete', 'merge'].includes(verb) || (verb === 'with' && writesInside),
-    alone: /^(vacuum|create\s+database|drop\s+database|create\s+(unique\s+)?index\s+concurrently|reindex\s+.*concurrently|alter\s+system)/.test(s),
-  };
+const { skeleton, classify } = require('./sql');
+const { statements: sqliteStatements } = require('./sqlite-actions');
+
+// A SQLite file is read by a process of its own, since SQLite here is synchronous: a slow query must
+// not stop the app, and only killing a process stops one that will not end.
+const liteRuns = new Map(); // run -> stop it
+/** @param {{ file: string }} c @param {string} action @param {any[]} [args] @param {{ write?: boolean, run?: number }} [options] */
+function lite(c, action, args = [], { write = false, run } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = fork(path.join(__dirname, 'sqlite-worker.js'), [], {
+      execPath: process.execPath, serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: ['--no-warnings'],
+      // Inside the app, its own Node runs it; options meant for the app must not follow.
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
+    });
+    let stopped = null;
+    let answered = false;
+    const stop = (why) => { stopped = why; child.kill('SIGKILL'); };
+    const timer = setTimeout(() => stop('Stopped: it ran for more than a minute'), TIMEOUT);
+    if (run !== undefined) liteRuns.set(run, () => stop('Stopped: cancelled'));
+    const done = () => { clearTimeout(timer); if (run !== undefined) liteRuns.delete(run); };
+    child.once('message', (/** @type {any} */ m) => {
+      answered = true;
+      done();
+      if (!m.error) return resolve(m.ok);
+      const message = /readonly database/.test(m.error.message) ? 'This connection is read-only here. Allow changes first'
+        : /not a database/.test(m.error.message) ? 'That file is not a SQLite database' : m.error.message;
+      reject(Object.assign(new Error(message), { code: m.error.code }));
+    });
+    child.once('error', (err) => { done(); reject(err); });
+    child.once('exit', () => { done(); if (!answered) reject(new Error(stopped ?? 'The database process ended without an answer')); });
+    child.send({ file: c.file, action, args, write });
+  });
 }
 
 /**
@@ -117,10 +133,21 @@ function createDatabases({ file, secrets, audit, settings }) {
 
   const operations = {
     async list() {
-      return (await all()).map((c) => ({ ...c, writable: writable(c), lockable: allowedByPolicy(c) }));
+      return (await all()).map((c) => ({ kind: 'postgres', ...c, writable: writable(c), lockable: allowedByPolicy(c) }));
     },
     async save(input) {
       const list = await all();
+      if (input.kind === 'sqlite') {
+        const file = path.resolve(String(input.file ?? '').trim().replace(/^~(?=$|\/)/, os.homedir()));
+        const name = String(input.name ?? '').trim();
+        if (!name || !String(input.file ?? '').trim()) throw new Error('A name and a file are needed');
+        if (!(await fs.stat(file).then((s) => s.isFile(), () => false))) throw new Error('That file does not exist');
+        const made = { id: input.id || crypto.randomUUID(), kind: 'sqlite', name, file, host: 'localhost', port: 0, database: path.basename(file), user: '', ssl: 'disable' };
+        await lite(made, 'tree'); // is it a database at all?
+        unlocked.delete(made.id);
+        await save([...list.filter((x) => x.id !== made.id), made].sort((a, b) => a.name.localeCompare(b.name)));
+        return { id: made.id, kept: true };
+      }
       const c = {
         id: input.id || crypto.randomUUID(), name: String(input.name ?? '').trim(), host: String(input.host ?? '').trim(), port: Number(input.port || 5432),
         database: String(input.database ?? '').trim(), user: String(input.user ?? '').trim(), ssl: ['disable', 'require', 'verify'].includes(input.ssl) ? input.ssl : 'disable',
@@ -154,7 +181,9 @@ function createDatabases({ file, secrets, audit, settings }) {
     },
 
     async tree(id) {
-      return session(await find(id), {}, async (link) => {
+      const c = await find(id);
+      if (c.kind === 'sqlite') return lite(c, 'tree');
+      return session(c, {}, async (link) => {
         const found = await rows(link, `SELECT n.nspname, c.relname, c.relkind, c.reltuples::bigint, pg_total_relation_size(c.oid)
           FROM pg_namespace n LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r','p','v','m','f')
           WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' ORDER BY 1, 2`);
@@ -169,8 +198,10 @@ function createDatabases({ file, secrets, audit, settings }) {
       });
     },
     async describe(id, schema, table) {
+      const c = await find(id);
+      if (c.kind === 'sqlite') return lite(c, 'describe', [table]);
       const name = relation(schema, table);
-      return session(await find(id), {}, async (link) => ({
+      return session(c, {}, async (link) => ({
         columns: (await rows(link, `SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, pg_get_expr(d.adbin, d.adrelid),
             COALESCE(array_position(i.indkey::int2[], a.attnum) IS NOT NULL, false), a.attgenerated <> '' OR a.attidentity = 'a'
           FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -188,6 +219,8 @@ function createDatabases({ file, secrets, audit, settings }) {
     },
     // where is SQL the person typed; it runs in a read-only transaction like any query.
     async page(id, schema, table, { where = '', match = null, order = '', down = false, offset = 0, limit = 200 } = {}) {
+      const file = await find(id);
+      if (file.kind === 'sqlite') return lite(file, 'page', [table, { where, match, order, down, offset, limit }, ROWS]);
       const values = [];
       const tests = [];
       if (match) { values.push(match.value); tests.push(`${quote(match.column)}::text = $${values.length}`); }
@@ -205,6 +238,18 @@ function createDatabases({ file, secrets, audit, settings }) {
       const c = await find(id);
       const kind = classify(sql);
       if (!kind.verb) throw new Error('There is nothing to run');
+      if (c.kind === 'sqlite') {
+        const write = writable(c);
+        const started = Date.now();
+        try {
+          const result = await lite(c, 'query', [sql, { write, rows: ROWS }], { write, run });
+          if (write && !kind.reads) record(c, 'db:query', [sql.trim().slice(0, 200), `${result.count} rows`]);
+          return { ...result, ms: Date.now() - started };
+        } catch (err) {
+          if (write && !kind.reads) record(c, 'db:query', [sql.trim().slice(0, 200)], err);
+          throw err;
+        }
+      }
       if (kind.verb === 'copy') throw new Error('COPY is not run from here. Use Export on the results');
       const write = writable(c);
       const started = Date.now();
@@ -237,6 +282,10 @@ function createDatabases({ file, secrets, audit, settings }) {
       const c = await find(id);
       const kind = classify(sql);
       const result = { ...kind, writable: writable(c), count: null };
+      if (c.kind === 'sqlite') {
+        if (result.writable && kind.countable) result.count = (await lite(c, 'preview', [sql], { write: true })).count;
+        return result;
+      }
       if (result.writable && kind.countable) {
         const link = await client(c);
         try {
@@ -253,6 +302,10 @@ function createDatabases({ file, secrets, audit, settings }) {
       return result;
     },
     async cancel(run) {
+      if (liteRuns.has(run)) {
+        liteRuns.get(run)();
+        return true;
+      }
       const found = running.get(run);
       if (!found) return false;
       const link = await client(found.connection);
@@ -260,7 +313,9 @@ function createDatabases({ file, secrets, audit, settings }) {
       return true;
     },
     async plan(id, sql, analyze = false) {
-      return session(await find(id), {}, async (link) => {
+      const c = await find(id);
+      if (c.kind === 'sqlite') return lite(c, 'plan', [sql]);
+      return session(c, {}, async (link) => {
         const [[json]] = await rows(link, `EXPLAIN (FORMAT JSON${analyze ? ', ANALYZE, BUFFERS' : ''}) ${sql.replace(/;\s*$/, '')}`);
         return JSON.parse(json)[0];
       });
@@ -285,10 +340,26 @@ function createDatabases({ file, secrets, audit, settings }) {
         return { text: `UPDATE ${name} SET ${set} WHERE ${same({ ...edit.key, ...edit.old })}`, values };
       });
     },
+    // The statements a save would run, to show before it does.
+    async reviewStatements(id, schema, table, edits) {
+      const c = await find(id);
+      return c.kind === 'sqlite' ? sqliteStatements(table, edits) : operations.statements(schema, table, edits);
+    },
     async apply(id, schema, table, edits) {
       const c = await find(id);
       if (!writable(c)) throw new Error('This connection is read-only here. Allow changes first');
       if (!Array.isArray(edits) || !edits.length || edits.length > 1000) throw new Error('Nothing to save, or too much at once');
+      if (c.kind === 'sqlite') {
+        const summary = [table, ...['update', 'insert', 'delete'].map((t) => `${edits.filter((e) => e.type === t).length} ${t}`)];
+        try {
+          await lite(c, 'apply', [table, edits], { write: true });
+          record(c, 'db:edit-rows', summary);
+        } catch (err) {
+          record(c, 'db:edit-rows', summary, err);
+          throw err;
+        }
+        return;
+      }
       const statements = operations.statements(schema, table, edits);
       const summary = [`${schema}.${table}`, ...['update', 'insert', 'delete'].map((t) => `${edits.filter((e) => e.type === t).length} ${t}`)];
       try {

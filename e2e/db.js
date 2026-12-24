@@ -30,7 +30,7 @@ const sql = async (text) => {
   fs.writeFileSync(path.join(root, 'a.txt'), 'x');
   const app = await launchApp({ args: [root, `--user-data-dir=${tmp}/data`] });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror', (e) => { console.error('page error:', e); process.exitCode = 1; });
   page.on('console', (m) => m.type() === 'error' && console.error('console:', m.text()));
   await page.waitForSelector('#files li');

@@ -4,10 +4,12 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { writeAtomic } = require('./store');
+const encoding = require('./encoding');
 
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'vendor', 'coverage', '.next', 'target']);
 const MAX_FILES = 50000;
 const MAX_BYTES = 1024 * 1024;
+const EDITOR_BYTES = 8 * 1024 * 1024; // what the editor will open; above MAX_BYTES it opens as a large file
 
 async function resolve(root, rel) {
   const base = await fs.realpath(root);
@@ -44,10 +46,77 @@ async function entries(root, rel) {
     .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
-async function create(root, rel, isDir) {
+// Makes the folders on the way to a new file, one at a time, each checked to be inside the opened folder.
+async function ensureFolders(root, rel) {
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.includes('.git')) throw new Error('Nothing is written inside .git');
+  for (let i = 1; i < parts.length; i++) {
+    await fs.mkdir(await target(root, parts.slice(0, i).join('/'))).catch((err) => { if (err.code !== 'EEXIST') throw err; });
+  }
+}
+
+// With `text`, a new file starts with it, and the folders it needs are made.
+async function create(root, rel, isDir, text) {
+  if (typeof text === 'string' && !isDir) {
+    if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('That is too large to start a file with');
+    await ensureFolders(root, rel);
+    await fs.writeFile(await target(root, rel), text, { flag: 'wx' });
+    return;
+  }
   const file = await target(root, rel);
   if (isDir) await fs.mkdir(file);
   else await fs.writeFile(file, '', { flag: 'wx' });
+}
+
+/** Writes a text file inside the folder, making the folders it needs and replacing what is there (all at once, so a crash leaves no half file). */
+async function save(root, rel, text) {
+  await ensureFolders(root, rel);
+  const file = await target(root, rel);
+  const old = await fs.lstat(file).catch(() => null);
+  if (old && !old.isFile()) throw new Error(`${rel} is not a file`);
+  await writeAtomic(file, text, old ? old.mode & 0o777 : 0o644);
+}
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/**
+ * Saves a drawing a person exported (SVG as text, PNG as base64) inside the folder, over the earlier export of the same name.
+ * Only those two kinds are accepted, and only if the bytes are what the name says.
+ */
+async function exportFile(root, rel, data, base64) {
+  const ext = path.extname(String(rel)).slice(1).toLowerCase();
+  if (ext !== 'svg' && ext !== 'png') throw new Error('Only .svg and .png files can be saved this way');
+  const bytes = Buffer.from(String(data), base64 ? 'base64' : 'utf8');
+  if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('The file is empty or larger than 25 MB');
+  if (ext === 'png' && !bytes.subarray(0, 8).equals(PNG)) throw new Error('That is not a PNG picture');
+  if (ext === 'svg' && !/^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/i.test(bytes.subarray(0, 400).toString('utf8'))) throw new Error('That is not an SVG drawing');
+  await ensureFolders(root, rel);
+  const file = await target(root, rel);
+  const old = await fs.lstat(file).catch(() => null);
+  if (old && !old.isFile()) throw new Error(`${rel} is not a file`);
+  await writeAtomic(file, bytes, old ? old.mode & 0o777 : 0o644);
+}
+
+// Where a copy or a move may land: inside the folder, in a folder that exists, on a name that is free.
+async function destination(root, to) {
+  const dest = await target(root, to);
+  if (await exists(dest)) throw new Error(`${to} already exists`);
+  return dest;
+}
+
+/** Copies a file or a folder to a new path inside the folder. Nothing is overwritten, and a folder cannot be copied into itself. */
+async function copy(root, from, to) {
+  const source = await target(root, from);
+  const dest = await destination(root, to);
+  if (dest === source || dest.startsWith(source + path.sep)) throw new Error('A folder cannot be copied into itself');
+  await fs.cp(source, dest, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+}
+
+/** Moves a file or a folder to a new path inside the folder. Nothing is overwritten. */
+async function move(root, from, to) {
+  const source = await target(root, from);
+  const dest = await destination(root, to);
+  if (dest === source || dest.startsWith(source + path.sep)) throw new Error('A folder cannot be moved into itself');
+  await fs.rename(source, dest);
 }
 
 async function rename(root, from, to) {
@@ -123,21 +192,34 @@ async function walk(root) {
   return files.sort();
 }
 
-async function read(root, rel) {
+/**
+ * @param {string} root
+ * @param {string} rel
+ * @param {{ detect?: boolean, encoding?: string, fallback?: string, limit?: number }} [options] detect tells the
+ *   encoding from the bytes (the editor does); limit is the biggest file taken, 1 MB unless said
+ */
+async function read(root, rel, options = {}) {
   const file = await resolve(root, rel);
   const stat = await fs.stat(file);
-  if (stat.size > MAX_BYTES) throw new Error('File is larger than 1 MB');
+  const limit = options.limit ?? MAX_BYTES;
+  if (stat.size > limit) throw new Error(`File is larger than ${Math.round(limit / 1024 / 1024)} MB`);
   const buf = await fs.readFile(file);
-  if (buf.includes(0)) throw new Error('Binary file');
-  return { text: buf.toString('utf8'), mtime: stat.mtimeMs };
+  if (!options.detect && !options.encoding) {
+    if (buf.includes(0)) throw new Error('Binary file');
+    return { text: buf.toString('utf8'), mtime: stat.mtimeMs };
+  }
+  const id = options.encoding && encoding.known(options.encoding) ? options.encoding : encoding.detect(buf, options.fallback);
+  if (encoding.looksBinary(buf, id)) throw new Error('Binary file');
+  return { text: encoding.decode(buf, id), mtime: stat.mtimeMs, encoding: id, large: stat.size > MAX_BYTES };
 }
 
 // Refuses to overwrite a file that changed on disk since it was read, unless mtime is null.
-async function write(root, rel, text, mtime) {
+async function write(root, rel, text, mtime, enc) {
   const file = await resolve(root, rel);
   const stat = await fs.stat(file);
   if (mtime !== null && stat.mtimeMs !== mtime) return { conflict: true };
-  await writeAtomic(file, text, stat.mode);
+  // Encoding first, so a character that does not fit stops the save before anything is touched.
+  await writeAtomic(file, enc && enc !== 'utf8' ? encoding.encode(text, enc) : text, stat.mode);
   return { mtime: (await fs.stat(file)).mtimeMs };
 }
 
@@ -149,4 +231,15 @@ async function mtime(root, rel) {
   }
 }
 
-module.exports = { resolve, target, entries, create, rename, status, branch, list, read, write, mtime };
+const IMAGES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', ico: 'image/x-icon' };
+// A picture from inside the folder, as an address a page can show. Nothing else is ever returned.
+async function image(root, rel) {
+  const type = IMAGES[path.extname(String(rel)).slice(1).toLowerCase()];
+  if (!type) throw new Error('Not a picture');
+  const file = await resolve(root, rel);
+  const stat = await fs.stat(file);
+  if (!stat.isFile() || stat.size > 5 * 1024 * 1024) throw new Error('Not a picture, or larger than 5 MB');
+  return `data:${type};base64,${(await fs.readFile(file)).toString('base64')}`;
+}
+
+module.exports = { EDITOR_BYTES, copy, move, image, resolve, target, entries, create, exportFile, save, rename, status, branch, list, read, write, mtime };

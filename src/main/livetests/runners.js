@@ -2,10 +2,12 @@
 // One test unit (a JS/TS test file, or a Go package) run once, in the shadow copy.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const { fromV8, fromIstanbul, fromGoProfile } = require('./coverage');
 const { ownLines } = require('./analyze');
+const { parseJUnit } = require('./junit');
 
 const MARK = '\u0001atelier ';
 const MAX_OUTPUT = 2 * 1024 * 1024;
@@ -13,6 +15,10 @@ const posix = (p) => p.split(path.sep).join('/');
 const clip = (text, max = 4000) => (text.length > max ? `${text.slice(0, max)}…` : text);
 // eslint-disable-next-line no-control-regex
 const plain = (text) => text.replace(/\u001b\[[0-9;]*m/g, '');
+
+// Integration tests are run by request, but still not against whatever cluster this person is logged in to.
+const NO_CLUSTER = { KUBECONFIG: path.join(require('node:os').tmpdir(), 'atelier-no-kubeconfig'), KUBERNETES_SERVICE_HOST: '' };
+const envFor = (unit, extra) => testEnv({ ...(unit?.tier === 'integration' ? NO_CLUSTER : {}), ...extra });
 
 function testEnv(extra) {
   /** @type {NodeJS.ProcessEnv} */
@@ -29,6 +35,9 @@ function exec(file, args, { cwd, env, timeout, signal }) {
     let output = '';
     let timedOut = false;
     const child = spawn(file, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    // Tests are heavy (Go builds, several runners at once) and the editor has to stay usable beside them,
+    // so they take what is left. What they start inherits it.
+    try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed here: they run as before */ }
     const kill = () => {
       try {
         if (process.platform === 'win32') child.kill('SIGKILL');
@@ -66,7 +75,7 @@ async function nodeTest(unit, ctx) {
   const covDir = path.join(ctx.work, 'v8');
   const reporter = pathToFileURL(ctx.reporter).href;
   const run = await exec(ctx.tools.node, ['--test', `--test-reporter=${reporter}`, '--test-reporter-destination=stdout', path.join(ctx.shadow, unit.file)],
-    { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: testEnv({ NODE_V8_COVERAGE: covDir, ATELIER_VALUES: ctx.values }) });
+    { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: envFor(unit, { NODE_V8_COVERAGE: covDir, ATELIER_VALUES: ctx.values }) });
   const tests = [];
   const parents = [];
   const rest = [];
@@ -96,7 +105,7 @@ async function nodeTest(unit, ctx) {
       const full = fileURLToPath(script.url);
       if (!full.startsWith(ctx.shadow + path.sep) || full.includes('node_modules')) continue;
       const rel = posix(path.relative(ctx.shadow, full));
-      const lines = fromV8(rel, await fs.readFile(full, 'utf8'), script.functions);
+      const lines = await fromV8(rel, await fs.readFile(full, 'utf8'), script.functions);
       for (const [n, state] of Object.entries(lines)) {
         const file = (coverage[rel] ??= {});
         // Several processes can load one file: run anywhere counts as run.
@@ -119,7 +128,7 @@ async function nodeTest(unit, ctx) {
 async function reported(unit, ctx, args, hasCoverage) {
   const report = path.join(ctx.work, 'report.json');
   const covDir = path.join(ctx.work, 'coverage');
-  const run = await exec(ctx.tools.node, args(report, covDir), { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: testEnv({ CI: '1', ATELIER_VALUES: ctx.values }) });
+  const run = await exec(ctx.tools.node, args(report, covDir), { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: envFor(unit, { CI: '1', ATELIER_VALUES: ctx.values }) });
   const data = await fs.readFile(report, 'utf8').then(JSON.parse, () => null);
   const tests = [];
   let failure = null;
@@ -161,8 +170,8 @@ const vitest = (unit, ctx) => reported(unit, ctx, (report, covDir) => [
 async function goTest(unit, ctx) {
   const profile = path.join(ctx.work, 'go.cover');
   const pkg = `./${posix(path.relative(unit.cwd || '.', unit.dir || '.'))}`;
-  const run = await exec(ctx.tools.go, ['test', '-json', '-count=1', `-coverprofile=${profile}`, '-coverpkg=./...', pkg],
-    { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: testEnv({ GOFLAGS: process.env.GOFLAGS ?? '' }) });
+  const run = await exec(ctx.tools.go, ['test', '-json', '-count=1', ...(unit.tags.length ? [`-tags=${unit.tags.join(',')}`] : []), ...(unit.only ? [`-run=^(${unit.only.join('|')})$`] : []), ...(unit.skip ? [`-skip=^(${unit.skip.join('|')})$`] : []), `-coverprofile=${profile}`, '-coverpkg=./...', pkg],
+    { ...ctx, cwd: path.join(ctx.shadow, unit.cwd), env: envFor(unit, { GOFLAGS: process.env.GOFLAGS ?? '' }) });
   const byName = new Map();
   const output = [];
   let failedBuild = false;
@@ -204,23 +213,95 @@ async function goTest(unit, ctx) {
   }
   const text = output.join('\n').trim().replaceAll(ctx.shadow + path.sep, '');
   let failure = null;
+  let note = null;
   if (failedBuild || (run.code && !tests.length)) failure = text || 'The package did not build';
+  // Files whose //go:build line excludes them from the run leave nothing to report.
+  else if (!tests.length && !run.timedOut && !run.error) {
+    const others = unit.tagged.filter((t) => !unit.tags.includes(t));
+    note = others.length ? `No tests ran: these files need the build tag ${others.map((t) => `"${t}"`).join(' or ')}. Add it to tests.goTags.` : 'No tests ran in this package';
+  }
+  // Tests behind a build tag (end-to-end suites) are meant to be left out of a normal run.
+  if (failure && /build constraints exclude all Go files/.test(failure)) failure = null;
   const where = failure && /^(?:\.\/)?([^\s:]+\.go):(\d+):\d+: (.*)$/m.exec(failure);
-  return { run, tests, coverage, output: text, failure, at: where ? { file: posix(path.join(unit.cwd, where[1])), line: Number(where[2]), message: where[3] } : null };
+  return { run, tests, coverage, output: text, failure, note, at: where ? { file: posix(path.join(unit.cwd, where[1])), line: Number(where[2]), message: where[3] } : null };
 }
 
-const RUNNERS = { node: nodeTest, jest, vitest, go: goTest };
+// Whether pytest-cov is importable by this python, asked once.
+const hasCov = new Map();
+function coverageIn(python, cwd) {
+  if (!hasCov.has(python)) hasCov.set(python, exec(python, ['-c', 'import pytest_cov'], { cwd, env: envFor(null, {}), timeout: 20000, signal: undefined }).then((r) => r.code === 0));
+  return hasCov.get(python);
+}
+
+// A traceback names files and lines; the first that is the project's own is where it went wrong.
+function locatePython(text, shadow, cwd) {
+  for (const m of text.matchAll(/^\s*((?:[A-Za-z]:)?[^\s:]+\.py):(\d+)(?::|\s)/gm)) {
+    const full = path.isAbsolute(m[1]) ? m[1] : path.join(cwd, m[1]);
+    if (full.startsWith(shadow + path.sep) && !/[\\/](?:site-packages|\.?venv|env)[\\/]/.test(full)) return { file: posix(path.relative(shadow, full)), line: Number(m[2]) };
+  }
+  return null;
+}
+
+async function pytest(unit, ctx) {
+  const python = unit.python ?? ctx.tools.python ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const cwd = path.join(ctx.shadow, unit.cwd);
+  const report = path.join(ctx.work, 'junit.xml');
+  const covFile = path.join(ctx.work, 'coverage.json');
+  const cov = await coverageIn(python, cwd);
+  const run = await exec(python, ['-m', 'pytest', '-p', 'no:cacheprovider', '-q', '--tb=short', `--rootdir=${cwd}`, `--junitxml=${report}`, '-o', 'junit_family=xunit1',
+    ...(cov ? ['--cov=.', `--cov-report=json:${covFile}`] : []), path.join(ctx.shadow, unit.file)],
+  { ...ctx, cwd, env: envFor(unit, { PYTHONDONTWRITEBYTECODE: '1', PYTHONUNBUFFERED: '1', COVERAGE_FILE: path.join(ctx.work, '.coverage') }) });
+  const output = plain(run.output).replaceAll(ctx.shadow + path.sep, '');
+  const tests = [];
+  const xml = await fs.readFile(report, 'utf8').catch(() => null);
+  if (xml) {
+    for (const suite of parseJUnit(xml).suites) {
+      for (const t of suite.tests) {
+        const file = t.file ? posix(path.join(unit.cwd, t.file)) : unit.file;
+        // "tests.test_calc.TestGroup" in the file tests/test_calc.py: the class is what follows the module.
+        const module = posix(t.file ?? '').replace(/\.py$/, '').replaceAll('/', '.');
+        const group = module && t.classname.startsWith(`${module}.`) ? t.classname.slice(module.length + 1).split('.') : [];
+        const whole = !t.name; // a file that could not even be collected
+        tests.push({
+          name: whole ? unit.file : [...group, t.name].join(' › '), status: t.status, file, line: whole ? 1 : (t.line || 0) + 1, ms: t.ms,
+          ...(t.status === 'fail' || t.status === 'skip' ? { message: clip(t.message.replaceAll(ctx.shadow + path.sep, '')) } : {}),
+          ...(t.status === 'fail' ? { at: locatePython(t.message, ctx.shadow, cwd), whole } : {}),
+        });
+      }
+    }
+  }
+  const coverage = {};
+  if (cov) {
+    const data = await fs.readFile(covFile, 'utf8').then(JSON.parse, () => ({}));
+    for (const [name, f] of Object.entries(data.files ?? {})) {
+      const full = path.isAbsolute(name) ? name : path.join(cwd, name);
+      if (!full.startsWith(ctx.shadow + path.sep) || /[\\/](?:site-packages|\.?venv|env)[\\/]/.test(full)) continue;
+      const lines = {};
+      for (const n of f.executed_lines ?? []) lines[n] = 'c';
+      for (const n of f.missing_lines ?? []) lines[n] = 'u';
+      if (Object.keys(lines).length) coverage[posix(path.relative(ctx.shadow, full))] = lines;
+    }
+  }
+  let failure = null;
+  let note = null;
+  if (/No module named '?pytest\b/.test(output)) failure = `pytest is not installed for ${python}. Install it in the project’s environment, for example: ${python} -m pip install pytest`;
+  else if (run.code === 5 && !tests.length) note = 'No tests were collected in this file';
+  else if (run.code > 1 && !tests.length && !run.timedOut && !run.error) failure = output || `pytest stopped with code ${run.code}`;
+  return { run, tests, coverage, output, failure, note, noCoverage: !cov };
+}
+
+const RUNNERS = { node: nodeTest, jest, vitest, go: goTest, pytest };
 
 // Always resolves: whatever goes wrong becomes the unit's error.
 async function runUnit(unit, ctx) {
   const result = await RUNNERS[unit.runner](unit, ctx);
   const { run } = result;
   let error = null;
-  if (run.error) error = run.error.code === 'ENOENT' ? `${unit.runner === 'go' ? 'Go' : 'Node.js'} was not found on PATH` : run.error.message;
+  if (run.error) error = run.error.code === 'ENOENT' ? `${unit.runner === 'go' ? 'Go' : unit.runner === 'pytest' ? 'Python' : 'Node.js'} was not found${unit.runner === 'pytest' ? ' (is the project’s environment set up?)' : ' on PATH'}` : run.error.message;
   else if (run.timedOut) error = `Stopped after ${Math.round(ctx.timeout / 1000)} seconds (tests.timeoutSeconds)`;
   else if (result.failure) error = result.failure;
-  else if (run.code && !result.tests.some((t) => t.status === 'fail')) error = result.output || `The run failed with code ${run.code}`;
-  return { tests: result.tests, coverage: result.coverage, output: clip(result.output, 20000), error: error && clip(plain(error)), at: result.at ?? null, noCoverage: !!result.noCoverage };
+  else if (run.code && !result.tests.some((t) => t.status === 'fail') && !/build constraints exclude all Go files/.test(result.output)) error = result.output || `The run failed with code ${run.code}`;
+  return { tests: result.tests, coverage: result.coverage, output: clip(result.output, 20000), error: error && clip(plain(error)), at: result.at ?? null, note: result.note ?? null, noCoverage: !!result.noCoverage };
 }
 
 module.exports = { runUnit, exec };

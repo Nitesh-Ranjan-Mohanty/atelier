@@ -1,16 +1,16 @@
 'use strict';
 // Every runner's coverage becomes the same thing: file -> line -> 'c' run, 'u' not run, 'p' partly.
-const { points } = require('./analyze');
+const { points } = require('./parse');
 
 const merge = (a, b) => (a === undefined || a === b ? b : 'p');
 
 // V8 gives nested character ranges; the innermost one says how often a place ran.
-function fromV8(file, text, functions) {
+async function fromV8(file, text, functions) {
   const ranges = functions.flatMap((f) => f.ranges).sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
   const counts = new Int32Array(text.length);
   for (const r of ranges) counts.fill(Math.min(r.count, 1), r.startOffset, Math.min(r.endOffset, text.length));
   const lines = {};
-  for (const p of points(file, text)) lines[p.line] = merge(lines[p.line], counts[p.offset] ? 'c' : 'u');
+  for (const p of await points(file, text)) lines[p.line] = merge(lines[p.line], counts[p.offset] ? 'c' : 'u');
   return lines;
 }
 

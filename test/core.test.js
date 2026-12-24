@@ -217,6 +217,33 @@ test('git operations', async () => {
   await fs.rm(tmp, { recursive: true });
 });
 
+test('a diff of a folder, a symlink or a deleted file does not fail', async () => {
+  const git = require('../src/main/git');
+  const { execFileSync } = require('node:child_process');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ce-git-'));
+  const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, stdio: 'ignore' });
+  sh(root, 'init', '-q');
+  await fs.mkdir(path.join(root, 'gone'));
+  await fs.writeFile(path.join(root, 'gone', 'f'), 'z\n');
+  sh(root, 'add', '.');
+  sh(root, 'commit', '-q', '-m', 'one');
+  await fs.rm(path.join(root, 'gone'), { recursive: true });
+  // Git lists a repository inside the folder as one entry, not file by file.
+  await fs.mkdir(path.join(root, 'nested'));
+  sh(path.join(root, 'nested'), 'init', '-q');
+  await fs.mkdir(path.join(root, 'real'));
+  await fs.symlink('real', path.join(root, 'link'));
+  await fs.symlink('missing', path.join(root, 'dangling'));
+
+  assert.deepStrictEqual((await git.changes(root)).map((c) => c.path).sort(), ['dangling', 'gone/f', 'link', 'nested/']);
+  assert.strictEqual((await git.versions(root, 'nested/', 'unstaged')).after, '');
+  assert.strictEqual((await git.versions(root, 'link', 'unstaged')).after, 'real');
+  assert.strictEqual((await git.versions(root, 'dangling', 'unstaged')).after, 'missing');
+  assert.deepStrictEqual(await git.versions(root, 'gone/f', 'unstaged'), { before: 'z\n', after: '' });
+  await assert.rejects(git.versions(root, '../x', 'unstaged'), /outside/);
+  await fs.rm(root, { recursive: true });
+});
+
 test('data saved under the old name is copied once', async () => {
   const { adopt } = require('../src/main/store');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ce-'));

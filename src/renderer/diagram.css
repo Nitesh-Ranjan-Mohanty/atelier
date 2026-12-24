@@ -1,0 +1,80 @@
+/* Mermaid diagrams: the preview beside a .mmd file (the card layout is the Markdown preview's: md-view-*), diagrams drawn in
+   Markdown, and the window that starts a new one. */
+.card.md-view-edit .dg-preview { display: none; }
+#new-diagram[hidden] { display: none; } /* a button's own display wins over the attribute */
+.dg-preview { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; background: #1f1f1f; border-left: 1px solid #2b2b2b; color: #d4d4d4; font-size: 13px; line-height: 1.45; }
+.card.md-view-preview .dg-preview { border-left: 0; }
+.dg-preview [hidden], .dgn [hidden] { display: none !important; }
+.dg-toolbar { display: flex; align-items: center; gap: 2px; flex: none; padding: 3px 6px; background: #252526; border-bottom: 1px solid #2b2b2b; }
+.dg-toolbar .spacer { flex: 1; }
+.dg-button { width: 26px; height: 26px; border-radius: 4px; color: #cccccc; }
+.dg-button:disabled { opacity: .4; cursor: default; }
+.dg-button:disabled:hover { background: none; }
+.dg-button.dg-text { width: auto; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.dg-zoom { min-width: 38px; padding: 0 6px; text-align: right; color: #a8a8a8; font-size: 11px; }
+.dg-stage { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; outline: none; user-select: none; }
+.dg-stage.panning { cursor: grabbing; }
+.dg-stage:focus-visible { outline: 1px solid #0078d4; outline-offset: -1px; }
+.dg-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.dg-stage.stale .dg-canvas { opacity: .35; }
+.dg-empty { margin: 0; padding: 24px; color: #a8a8a8; }
+.dg-message { display: flex; align-items: flex-start; gap: 8px; flex: none; padding: 8px 12px; border-top: 1px solid #2b2b2b; background: #2a2d2e; color: #d4d4d4; }
+.dg-message .codicon { margin-top: 2px; }
+.dg-message .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dg-message.error { background: #3a2424; color: #ffc9c0; }
+.dg-message.error .codicon { color: #f48771; }
+.dg-action { width: auto; height: 24px; padding: 0 10px; background: #0078d4; color: #fff; font-size: 12px; white-space: nowrap; }
+.dg-action:hover { background: #026ec1; }
+.dg-action:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+
+/* A diagram in a Markdown file */
+.dg-fence { position: relative; margin: 0 0 1em; padding: 12px; overflow-x: auto; text-align: center; background: #181818; border: 1px solid #2b2b2b; border-radius: 6px; }
+.dg-fence-body { min-height: 1.5em; color: #a8a8a8; }
+.dg-fence-copy { position: absolute; top: 6px; right: 6px; opacity: 0; background: #2d2d2d; }
+.dg-fence:hover .dg-fence-copy, .dg-fence-copy:focus-visible { opacity: 1; }
+.dg-fence.failed { text-align: left; border-color: #8b3a3a; }
+.dg-fence-error { margin: 0 0 8px; color: #ffc9c0; }
+.dg-fence-error .codicon { color: #f48771; }
+.dg-fence.failed pre { margin: 0; }
+
+/* The New diagram window: kinds on the left, what you would get on the right */
+.card.tool-diagrams .body { overflow: hidden; }
+.dgn { display: flex; height: 100%; min-height: 0; font-size: 13px; line-height: 1.4; border-top: 1px solid #2b2b2b; }
+.dgn button:focus-visible, .dgn textarea:focus-visible, .dgn input:focus-visible { outline: 2px solid #0078d4; outline-offset: 1px; }
+.dgn-list { width: 270px; flex: none; margin: 0; padding: 6px 0; list-style: none; overflow: auto; background: #181818; border-right: 1px solid #2b2b2b; }
+.dgn-kind { display: flex; align-items: flex-start; gap: 10px; width: 100%; height: auto; padding: 6px 12px; border: 0; border-left: 2px solid transparent; border-radius: 0; justify-content: flex-start; text-align: left; }
+.dgn-kind .codicon { margin-top: 2px; font-size: 16px; }
+.dgn-kind span { display: flex; flex-direction: column; min-width: 0; }
+.dgn-kind small { color: #a8a8a8; font-size: 11px; }
+.dgn-kind:hover { background: #ffffff0d; }
+.dgn-kind[aria-pressed=true] { background: #2f3b4a; border-left-color: #0078d4; }
+.dgn-kind[aria-pressed=true] small { color: #d0d0d0; }
+.dgn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dgn-outline { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 0; }
+.dgn-outline textarea { box-sizing: border-box; width: 100%; height: 130px; resize: vertical; padding: 6px 8px; font: 12.5px/1.4 "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace; background: #313131; color: inherit; border: 1px solid #3c3c3c; border-radius: 4px; }
+.dgn-hint { margin: 0; color: #a8a8a8; font-size: 12px; }
+.dgn-preview { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; overflow: auto; }
+.dgn-drawing { display: block; width: 100%; max-height: 100%; }
+.dgn-preview .dgn-note { color: #a8a8a8; margin: 0; text-align: center; }
+.dgn-preview .dgn-note.error { color: #ffc9c0; }
+.dgn-form { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; background: #252526; border-top: 1px solid #2b2b2b; }
+.dgn-form label { color: #a8a8a8; }
+.dgn-form input { flex: 1 1 200px; min-width: 160px; }
+.dgn-problem { flex: 1 0 100%; margin: 0; color: #ffc9c0; font-size: 12px; }
+
+/* The Diagrams view in the side bar */
+#diagrams-view h1 { display: flex; align-items: center; gap: 2px; }
+#diagrams-view h1 .spacer { flex: 1; }
+.diagrams-side { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.dg-side-title { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; padding: 0 12px; color: #a8a8a8; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dg-side-title .count { padding: 0 6px; border-radius: 8px; background: #3a3a3c; color: #e7e7e7; font-size: 10px; letter-spacing: 0; line-height: 16px; }
+.diagrams-side .tree { flex: none; overflow: visible; }
+.diagrams-side .tree li { padding: 0; }
+.diagrams-side .tree li.empty { padding: 4px 12px; cursor: default; white-space: normal; }
+.dg-side-item { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; height: 24px; padding: 0 12px; border-radius: 0; color: inherit; font-size: 13px; text-align: left; }
+.dg-side-item:hover { background: #2a2d2e; }
+.dg-side-item:focus-visible { outline: 1px solid #0078d4; outline-offset: -1px; }
+.dg-side-item .codicon { flex: none; font-size: 16px; }
+.dg-side-item .icon { flex: none; width: 16px; height: 16px; }
+.dg-side-item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-side-item small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8c8c8c; }

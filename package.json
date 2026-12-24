@@ -7,14 +7,15 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "node build.js",
-    "start": "npm run build && electron .",
+    "start": "npm run build && node bin/atelier-electron.js .",
     "test": "node --test test/*.test.js",
-    "e2e": "npm run build && node e2e/smoke.js && node e2e/features.js && node e2e/gitpro.js && node e2e/kube.js && node e2e/db.js && node e2e/livetests.js",
+    "e2e": "npm run build && node e2e/smoke.js && node e2e/window.js && node e2e/mcp.js && node e2e/features.js && node e2e/editing.js && node e2e/tasks.js && node e2e/debug.js && node e2e/pulls.js && node e2e/sqlite.js && node e2e/gitpro.js && node e2e/kube.js && node e2e/db.js && node e2e/markdown.js && node e2e/diagrams.js && node e2e/settings.js && node e2e/wiki.js && node e2e/parlament.js && node e2e/ide.js && node e2e/livetests.js && node e2e/quality.js && node e2e/coverage.js && node e2e/vscode-editor.js && node e2e/vscode-scm.js && node e2e/vscode-workbench.js && node e2e/vscode-files.js && node e2e/vscode-terminal.js && node e2e/vscode-language.js && node e2e/vscode-debug.js && node e2e/vscode-tasks.js && node e2e/vscode-merge.js",
     "audit": "npm audit --omit=dev --audit-level=high",
     "check": "tsc -p jsconfig.json",
     "notices": "node notices.js",
     "dist": "npm run build && npm run notices && electron-builder --linux AppImage deb",
-    "dist:win": "npm run build && npm run notices && electron-builder --win nsis"
+    "dist:win": "npm run build && npm run notices && electron-builder --win nsis",
+    "quality": "node bin/atelier-quality.js"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -34,6 +35,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@replit/codemirror-indentation-markers": "^6.5.3",
     "@replit/codemirror-minimap": "^0.5.2",
     "@types/node": "^26.6.12",
@@ -44,10 +46,13 @@
     "@xterm/xterm": "^6.0.0",
     "axe-core": "^4.14.1",
     "codemirror": "^6.0.2",
+    "dompurify": "^3.5.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "markdown-it": "^15.1.0",
     "material-icon-theme": "^5.41.0",
+    "mermaid": "^13.0.0",
     "playwright-core": "^1.66.0"
   },
   "dependencies": {
@@ -92,5 +97,8 @@
       ]
     }
   },
-  "productName": "Atelier"
+  "productName": "Atelier",
+  "bin": {
+    "atelier-quality": "bin/atelier-quality.js"
+  }
 }

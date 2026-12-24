@@ -33,7 +33,7 @@ async function snapshot(root) {
   const [behind, ahead] = upstream ? (await quiet(root, ['rev-list', '--left-right', '--count', `${upstream}...HEAD`])).split(/\s+/).map(Number) : [0, 0];
   const dir = await quiet(root, ['rev-parse', '--absolute-git-dir']);
   let operation = '';
-  for (const [file, name] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase']]) {
+  for (const [file, name] of [['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert'], ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['BISECT_LOG', 'bisect']]) {
     if (await fs.lstat(path.join(dir, file)).then(() => true, () => false)) { operation = name; break; }
   }
   const refs = await quiet(root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']);
@@ -77,13 +77,22 @@ async function range(root, id) {
 
 const show = (root, spec) => run(root, ['show', spec]).catch(() => '');
 
+// The file as it is on disk. Git keeps a symlink as the path it points to, and a nested
+// repository is not a file at all, so neither is read through to what is behind it.
 async function working(root, rel) {
+  let file;
   try {
-    return (await project.read(root, rel)).text;
+    file = await project.target(root, rel);
   } catch (err) {
-    if (await fs.lstat(path.join(root, rel)).then(() => true, () => false)) throw err;
-    return '';
+    // A deleted file can leave no folder behind it either.
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return '';
+    throw err;
   }
+  const stat = await fs.lstat(file).catch(() => null);
+  if (!stat) return '';
+  if (stat.isSymbolicLink()) return fs.readlink(file);
+  if (stat.isDirectory()) return '';
+  return (await project.read(root, rel)).text;
 }
 
 // Both sides of a diff. kind: 'staged', 'unstaged', or a commit id.
@@ -97,6 +106,14 @@ async function versions(root, rel, kind = 'unstaged', from = rel) {
   }
   const id = hash(kind);
   return { before: await show(root, `${id}^1:${old}`), after: await show(root, `${id}:${spec}`) };
+}
+
+// What git has staged for a file (what is committed, when nothing is staged), for the margin marks in the
+// editor. tracked is false for a file git does not know yet.
+async function baseText(root, rel) {
+  const spec = inside(root, rel);
+  const tracked = await quiet(root, ['ls-files', '--', spec]);
+  return { tracked: !!tracked, text: tracked ? await show(root, `:0:${spec}`) : '' };
 }
 
 // Who last changed each line. contents is the editor's text, so unsaved lines show as such.
@@ -238,7 +255,7 @@ const stashPop = async (root, n) => run(root, ['stash', 'pop', stashRef(n)]);
 const stashDrop = async (root, n) => run(root, ['stash', 'drop', stashRef(n)]);
 
 module.exports = {
-  changes, snapshot, log, details, versions, blame, branches, stashes, tags, stage, stageAll, unstage, unstageAll, restore, commit,
+  changes, snapshot, log, details, versions, baseText, blame, branches, stashes, tags, stage, stageAll, unstage, unstageAll, restore, commit,
   fetch, pull, push, switchBranch, createBranch, deleteBranch, merge, createTag, deleteTag, checkout, cherryPick, revert, reset,
   abort, snapshotTree, followChanges, followBefore, followRestore, stashSave, stashApply, stashPop, stashDrop,
 };
