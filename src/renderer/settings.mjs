@@ -79,10 +79,11 @@ const FIELDS = [
   ['diagrams.folder', 'Folder in the project for new diagrams', 'text'],
   ['wiki.enabled', 'Wiki: the project\'s Markdown pages in a folder, with a page tree, search and a decision log', 'boolean'],
   ['wiki.folder', 'Folder in the project for the wiki', 'text'],
-  ['parlament.enabled', 'Parlament: members debate a motion with your own AI tool (claude, cursor-agent) and the Clerk writes it up in the wiki', 'boolean'],
-  ['parlament.mix', 'Parlament: give members different AI tools, when more than one is installed', 'boolean'],
-  ['parlament.concurrency', 'Parlament: members asked at the same time', 'number'],
-  ['parlament.researchMinutes', 'Parlament: minutes the researcher may spend reading the project before it is given up on', 'number'],
+  ['agents.enabled', 'Agents: the project\'s agents in one place, with installed tools and local project messages', 'boolean'],
+  ['parlament.enabled', 'Agent Code Factory: members debate a motion with your own AI tool (claude, cursor-agent) and the Clerk writes it up in the wiki', 'boolean'],
+  ['parlament.mix', 'Agent Code Factory: give members different AI tools, when more than one is installed', 'boolean'],
+  ['parlament.concurrency', 'Agent Code Factory: members asked at the same time', 'number'],
+  ['parlament.researchMinutes', 'Agent Code Factory: minutes the researcher may spend reading the project before it is given up on', 'number'],
   ['diagrams.theme', 'Diagram theme: auto (follows the colour theme), default, dark, forest or neutral', 'text'],
   ['terminal.enabled', 'Allow terminals', 'boolean'],
   ['debugger.enabled', 'Debugger (Node programs, and other languages through debug adapters)', 'boolean'],
@@ -142,7 +143,7 @@ export { FIELDS };
 const CATEGORIES = {
   editor: 'Editor', files: 'Files', explorer: 'Files', workbench: 'Workbench', git: 'Source control', scm: 'Source control', integrations: 'Source control', terminal: 'Terminal',
   debugger: 'Debugger', tasks: 'Tasks', browser: 'Browser previews', security: 'Security', languageServers: 'Language servers', ai: 'AI help',
-  kubernetes: 'Kubernetes', database: 'Database', mcp: 'MCP servers', quality: 'Quality', tests: 'Live tests', search: 'Search', diagrams: 'Diagrams', wiki: 'Wiki', parlament: 'Parlament',
+  kubernetes: 'Kubernetes', database: 'Database', mcp: 'MCP servers', quality: 'Quality', tests: 'Live tests', search: 'Search', diagrams: 'Diagrams', wiki: 'Wiki', agents: 'Agents', parlament: 'Agent Code Factory',
 };
 /** The heading a setting is listed under. */
 export const categoryOf = (key) => CATEGORIES[key.split('.')[0]] ?? 'Other';
@@ -164,7 +165,7 @@ export function splitText(text) {
 
 // Headings in the order a person reaches for them: the editor first, what an administrator sets last.
 const ORDER = ['Editor', 'Files', 'Workbench', 'Search', 'Source control', 'Terminal', 'Debugger', 'Tasks', 'Language servers', 'Browser previews',
-  'Diagrams', 'Wiki', 'Parlament', 'Quality', 'Live tests', 'Kubernetes', 'Database', 'MCP servers', 'AI help', 'Security'];
+  'Diagrams', 'Wiki', 'Agent Code Factory', 'Quality', 'Live tests', 'Kubernetes', 'Database', 'MCP servers', 'AI help', 'Security'];
 
 /** The settings by heading, each heading once, in the order above (headings it does not know come last). */
 export function groupFields(fields) {

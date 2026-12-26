@@ -52,7 +52,7 @@ export function decisionsTool(body, { api, wiki, openPath, popup, setStatus, rep
 
     const shown = filter === 'all' ? rows : rows.filter((r) => r.status === filter);
     note.hidden = shown.length > 0;
-    note.textContent = rows.length ? 'No decision has that status.' : `No decisions yet. Decisions are pages in ${wiki.folder}/Decisions, or any page with "type: decision". Parlament writes one when it resolves a motion.`;
+    note.textContent = rows.length ? 'No decision has that status.' : `No decisions yet. Decisions are pages in ${wiki.folder}/Decisions, or any page with "type: decision". Agent Code Factory writes one when it resolves a motion.`;
     scroll.hidden = shown.length === 0;
     const head = el('thead', {}, el('tr', {}, ...['#', 'Decision', 'Status', 'Date', 'Related'].map((h) => el('th', { scope: 'col', textContent: h }))));
     const rowsOut = shown.map((r) => {

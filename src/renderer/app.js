@@ -33,6 +33,8 @@ import { createDiagramsPanel } from './diagrampanel.mjs';
 import wikilib from '../shared/wikilib.js';
 import { createWikiState } from './wikistate.mjs';
 import { createWikiPanel } from './wikipanel.mjs';
+import { createFactory } from './factory.mjs';
+import { createAgentsPanel } from './agentspanel.mjs';
 import { createPageChrome, replaceText } from './wikipage.mjs';
 import { decisionsTool } from './wikidecisions.mjs';
 import { parlamentTool } from './parlament.mjs';
@@ -1092,7 +1094,13 @@ async function loadProject(project) {
     if (c.path) await openFile(c.path, rect);
     else if (c.image) await openImage(c.image, rect);
     else if (c.scm) floatScm(rect);
-    else if (c.tool) { if (TOOLS[c.tool]?.keep && (trusted || TOOLS[c.tool].free) && !(c.tool === 'kube' && !settings['kubernetes.enabled']) && !(c.tool === 'parlament' && (settings['parlament.enabled'] === false || settings['wiki.enabled'] === false)) && !(c.tool === 'decisions' && settings['wiki.enabled'] === false)) openTool(c.tool, {}, rect); }
+    else if (c.tool) {
+      const name = c.tool === 'agents' ? 'parlament' : c.tool;
+      if (name === 'parlament') {
+        if (!cards.has('tool:parlament') && (canDebate() || settings['agents.enabled'] !== false))
+          openTool(name, { tab: c.tool === 'agents' ? 'agents' : undefined }, rect);
+      } else if (TOOLS[name]?.keep && (trusted || TOOLS[name].free) && !(name === 'kube' && !settings['kubernetes.enabled']) && !(name === 'decisions' && settings['wiki.enabled'] === false)) openTool(name, {}, rect);
+    }
     else if (c.terminal) await openTerminal(null, rect); // a new shell in the old place
     else openBrowser(c.url, rect, c.autoReload);
   }
@@ -1151,6 +1159,7 @@ for (const name of ['explorer', 'search', 'scm', 'problems', 'outline', 'timelin
     if (name === 'timeline' && !current) timeline.refresh();
     if (name === 'diagrams' && !current) diagramsPanel.refresh();
     if (name === 'wiki' && !current) { wikiState.refresh(); wikiPanel.focus(); }
+
   });
 }
 
@@ -1292,12 +1301,16 @@ $('diagrams-new').addEventListener('click', () => newDiagram());
 $('diagrams-refresh').addEventListener('click', () => diagramsPanel.refresh());
 window.addEventListener('focus', () => { if (!$('diagrams-view').hidden && !sidebarHidden()) diagramsPanel.refresh(); });
 
-// The Parlament window, or a word of why not.
+// The Agent Code Factory window, or a word of why not.
 function openParlament(args = {}) {
-  if (settings['parlament.enabled'] === false) return status('Parlament is turned off');
-  if (settings['wiki.enabled'] === false) return status('Parlament writes to the wiki, which is turned off');
+  if (!args.mode && settings['agents.enabled'] !== false) {
+    if (!root) return status('Open a folder first');
+    return trusted ? openTool('parlament',{tab:'board'}) : showAgents();
+  }
+  if (settings['parlament.enabled'] === false) return status('Agent Code Factory is turned off');
+  if (settings['wiki.enabled'] === false) return status('Agent Code Factory writes to the wiki, which is turned off');
   if (!root) return status('Open a folder first');
-  return openTool('parlament', { ...args, tab: args.mode });
+  return openTool('parlament', { ...args, tab: args.mode || 'sessions' });
 }
 
 // ---- the wiki: pages are Markdown files in a folder of the project ----
@@ -1308,6 +1321,117 @@ $('wiki-new').addEventListener('click', () => newWikiPage());
 $('wiki-decisions').addEventListener('click', () => openTool('decisions'));
 $('wiki-refresh').addEventListener('click', () => wikiState.refresh());
 window.addEventListener('focus', () => { if (settings['wiki.enabled'] !== false && root) wikiState.refresh(); });
+
+// ---- agents: the project's roster, installed tools, and local project messages ----
+function showAgents() {
+  if (settings['agents.enabled'] === false) return status('Agents is turned off');
+  if (!root) return status('Open a folder first');
+  return openTool('parlament', { tab: 'agents' });
+}
+
+function canDebate() {
+  return trusted && settings['parlament.enabled'] !== false && settings['wiki.enabled'] !== false;
+}
+
+function parlamentWindow(body, context, args) {
+  const bar = el('div', { className: 'pl-navigation' });
+  const board = el('button', { textContent:'Board', id:'acf-board' });
+  const lane = el('div',{className:'pl-pane'});
+  const factory = createFactory(lane,window.api,()=>show('agents'));
+  const sessions = el('button', { textContent: 'Planning' });
+  const chat=el('button',{textContent:'Chat',id:'acf-chat'});
+  const agents = el('button', { textContent: 'Agents', id: 'pl-agents' });
+  const floor = el('div', { className: 'pl-pane' });
+  const roster = el('div', { className: 'pl-pane' });
+  for(const [tab,icon] of [[board,'layout'],[sessions,'list-tree'],[chat,'comment-discussion'],[agents,'organization']]){
+    tab.title=tab.ariaLabel=tab.textContent;
+    tab.className='acf-tab';
+    tab.prepend(codicon(icon));
+  }
+  bar.append(board, sessions, chat, agents);
+  body.append(bar, lane, floor, roster);
+  let debate, panel, active;
+  function show(tab, seed) {
+    board.hidden = !trusted || settings['agents.enabled'] === false;
+    const onBoard = !board.hidden && (tab || active || 'board') === 'board';
+    lane.hidden = !onBoard;
+    board.setAttribute('aria-pressed', String(onBoard));
+    if (onBoard) factory.load(seed);
+    sessions.hidden = !canDebate();
+    agents.hidden = settings['agents.enabled'] === false;
+    chat.hidden=agents.hidden||!trusted;
+    const chatting=!chat.hidden && (tab||active)==='chat';
+    chat.setAttribute('aria-pressed',String(chatting));
+    roster.classList.toggle('acf-chatting',chatting);
+    const useAgents = chatting || !onBoard && !agents.hidden && (sessions.hidden || tab === 'agents' || (!tab && active === 'agents'));
+    active = chatting ? 'chat' : onBoard ? 'board' : useAgents ? 'agents' : 'sessions';
+    sessions.setAttribute('aria-pressed', String(!useAgents && !onBoard));
+    agents.setAttribute('aria-pressed', String(useAgents&&!chatting));
+    floor.hidden = onBoard || useAgents || sessions.hidden;
+    roster.hidden = !useAgents;
+    if (sessions.hidden && debate) { debate.dispose(); debate = null; floor.replaceChildren(); }
+    if (agents.hidden && panel) { panel.dispose(); panel = null; roster.replaceChildren(); }
+    if (useAgents) {
+      panel ??= agentsWindow(roster, bar);
+      panel.show(chatting);
+    } else if (!onBoard && !sessions.hidden) {
+      if (!debate) debate = parlamentTool(floor, context, { ...args, mode: tab, deliver: seed => show('board',seed), hasBoard:()=>!board.hidden });
+      else debate.show(tab);
+    }
+    if (panel) panel.refresh.hidden = !useAgents;
+  }
+  board.onclick = () => show('board');
+  sessions.onclick = () => show('sessions');
+  chat.onclick=()=>show('chat');
+  agents.onclick = () => show('agents');
+  $('show-parlament').classList.add('active');
+  show(args.tab);
+  return { show, dispose() {
+    factory.dispose();
+    debate?.dispose();
+    panel?.dispose();
+    $('show-parlament').classList.remove('active');
+  } };
+}
+
+
+function agentsWindow(body, bar) {
+  const view = el('div', { id:'agents-view' });
+  const content = el('div', { id:'agents-body', className:'agents-side' });
+  const refresh = el('button', { title:'Refresh agents', id:'agents-refresh' });
+  refresh.append(codicon('refresh'));
+  bar.append(refresh);
+  view.append(content);
+  body.append(view);
+
+  const agentsPanel = createAgentsPanel({
+    body: content,
+    api: window.api,
+    status,
+    openUrl: (url) => openBrowser(url),
+    openFile: (path) => openFile(path),
+    ask,
+    start: async (command, title) => {
+      if (settings['terminal.enabled'] === false) return status('The terminal is turned off');
+      const session = await terminals.add();
+      if (!session) return;
+      terminals.show(true);
+      session.write(`${command}\r`);
+      status(`Started ${title}`);
+    },
+  });
+  refresh.onclick = () => agentsPanel.refresh();
+  agentsPanel.refresh();
+  return {
+    refresh,
+    show: chatting => chatting ? agentsPanel.chat() : agentsPanel.focus(),
+    dispose() {
+      agentsPanel.dispose();
+      refresh.remove();
+    },
+  };
+}
+
 // A page's header, links and what links to it change with the index.
 wikiState.onChange(() => { for (const c of cards.values()) if (c.preview && isMarkdown(c.id)) c.preview.refresh(); });
 
@@ -1569,7 +1693,7 @@ const TOOLS = {
   kubetext: { title: 'Text', icon: 'file-code', size: [700, 560], create: kubeTextTool, many: true, free: true, name: (a) => a.title },
   db: { title: 'Database', icon: 'database', size: [1200, 720], create: dbTool, keep: true, free: true },
   mcp: { title: 'MCP servers', icon: 'plug', size: [1100, 700], create: mcpTool, keep: true, free: true },
-  parlament: { title: 'Parlament', icon: 'organization', size: [1200, 780], create: parlamentTool, keep: true },
+  parlament: { title: 'Agent Code Factory', icon: 'circuit-board', size: [1200, 780], create: parlamentWindow, free: true, keep: true },
   decisions: { title: 'Decision log', icon: 'law', size: [1000, 620], create: decisionsTool, keep: true, free: true },
   diagrams: { title: 'New diagram', icon: 'type-hierarchy', size: [1000, 640], create: diagramsTool, free: true },
   dbaudit: { title: 'Database audit log', icon: 'law', size: [820, 480], create: auditTool, free: true },
@@ -1723,8 +1847,11 @@ function applySettings({ values, locked: fixed = [] }) {
   $('new-diagram').hidden = values['diagrams.enabled'] === false;
   $('show-diagrams').hidden = values['diagrams.enabled'] === false;
   $('show-wiki').hidden = values['wiki.enabled'] === false;
-  $('show-parlament').hidden = values['parlament.enabled'] === false || values['wiki.enabled'] === false;
+  $('show-parlament').hidden = values['agents.enabled'] === false && (values['parlament.enabled'] === false || values['wiki.enabled'] === false);
   if (values['wiki.enabled'] === false && !$('wiki-view').hidden) showSidebar('explorer');
+  const chamber = cards.get('tool:parlament');
+  if (chamber && !canDebate() && values['agents.enabled'] === false) closeCard(chamber);
+  else chamber?.view?.show();
   wikiState.refresh();
   if (values['diagrams.enabled'] === false && !$('diagrams-view').hidden) showSidebar('explorer');
   setDiagramSettings({ theme: values['diagrams.theme'] });
@@ -1750,6 +1877,7 @@ function applySettings({ values, locked: fixed = [] }) {
 async function trustFolder() {
   await window.api.trust();
   trusted = true;
+  cards.get('tool:parlament')?.view?.show();
   $('trust').hidden = true;
   for (const card of cards.values()) if (card.editor) { attachLanguage(card).catch(() => {}); attachBlame(card); attachQuickDiff(card); }
   explorer.refresh();
@@ -1882,10 +2010,11 @@ commands.add(
     const choice = await ask('Colour theme', [{ label: 'Dark', value: 'dark' }, { label: 'Light', value: 'light' }, { label: 'Follow the computer', value: 'system' }]);
     if (choice) applySettings(await window.api.saveSettings({ 'workbench.theme': choice }));
   } },
-  { id: 'parlament.new', title: 'Parlament: Put a motion to the members (they debate it, the Clerk writes it up in the wiki)', run: () => openParlament({ mode: 'new' }) },
-  { id: 'view.parlament', title: 'Show Parlament: sessions, debates and decisions', run: () => openParlament() },
+  { id: 'parlament.new', title: 'Agent Code Factory: New planning brief', run: () => openParlament({ mode: 'new' }) },
+  { id: 'view.parlament', title: 'Show Agent Code Factory: tickets, planning and agents', run: () => openParlament() },
   { id: 'wiki.new', title: 'Wiki: New page from a template (decision record, design document, runbook, meeting notes…)', run: () => newWikiPage() },
   { id: 'view.wiki', title: 'Show the wiki: pages, search and labels', run: () => { if (settings['wiki.enabled'] === false) return status('The wiki is turned off'); showSidebar('wiki'); wikiState.refresh(); return wikiPanel.focus(); } },
+  { id: 'view.agents', title: 'Agent Code Factory: Show Agents', run: showAgents },
   { id: 'wiki.decisions', title: 'Wiki: Decision log', run: () => (settings['wiki.enabled'] === false ? status('The wiki is turned off') : openTool('decisions')) },
   { id: 'wiki.find', title: 'Wiki: Find a page by its title', run: async () => {
     if (settings['wiki.enabled'] === false) return status('The wiki is turned off');

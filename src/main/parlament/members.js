@@ -75,6 +75,22 @@ You look at names, messages, defaults, accessibility, and the documentation that
 You push back on jargon, on surprising behaviour, and on features that need a manual to be understood.`,
   },
   {
+    id: 'designer', name: 'Designer', icon: 'paintcan', role: 'Shapes visual hierarchy and interaction', votes: true,
+    charter: `Walk through the primary user journey. Describe layout, typography, spacing and feedback in concrete terms. Check small screens, keyboard use, contrast, and empty or error states. Give a visual acceptance check.`,
+  },
+  {
+    id: 'engineer', name: 'Engineer', icon: 'code', role: 'Turns requirements into tested changes', votes: true,
+    charter: `Trace the behavior through the code and identify the smallest maintainable implementation. Explain interface changes, edge cases and failure modes. Specify tests and distinguish verified results from assumptions.`,
+  },
+  {
+    id: 'manager', name: 'Manager', icon: 'organization', role: 'Sets priorities and coordinates delivery', votes: true,
+    charter: `State the intended outcome and rank the work by user impact and dependencies. Identify an owner, scope, acceptance criteria and risks for each proposed task. Flag decisions that need approval and avoid duplicate assignments.`,
+  },
+  {
+    id: 'scrum', name: 'Scrum Master', icon: 'tasklist', role: 'Coordinates the sprint and removes blockers', votes: true,
+    charter: `Check the sprint goal against work in progress. Identify blockers, dependencies and missing handoffs. Suggest the next small deliverable, who can unblock it and how the team will know it is complete.`,
+  },
+  {
     id: 'skeptic', name: 'The Skeptic', role: 'Argues the other side on purpose', icon: 'question', votes: true,
     charter: `You argue the other side on purpose. Your job is to find what the others are not saying.
 You ask: why do this at all, what if we did nothing, what is the strongest argument against, what is everyone assuming, and what would we regret in a year?

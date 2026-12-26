@@ -31,6 +31,7 @@ const { createKube } = require('./kube');
 const { createDatabases } = require('./db');
 const { createMcp } = require('./mcp');
 const { createWiki } = require('./wiki');
+const { createAgents } = require('./agents');
 const { createParlament } = require('./parlament/engine');
 const { createGitService } = require('./gitservice');
 const { createPulls } = require('./pulls');
@@ -62,6 +63,8 @@ let kube;
 let databases;
 let mcp; // MCP servers, used directly
 let wiki; // the project's wiki pages, indexed
+let wakeService, factoryJournal;
+let agents; // the project's agents, listed from a roster
 let parlament; // chartered members debating a motion, written up in the wiki
 let liveTests;
 let quality;
@@ -86,7 +89,7 @@ async function login(host) {
 }
 const appPage = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
 
-// Chromium sometimes restores a maximized window at (-32768, …) on Linux/WSL, which is off-screen.
+// Chromium sometimes restores a maximized window at (-32768, â€¦) on Linux/WSL, which is off-screen.
 // WSLg sometimes minimizes a window a moment after it appears (seen two seconds after it was shown, with
 // nothing in the app asking for it), which leaves the app running with nothing on screen. A minimize nobody
 // asked for in the first seconds is undone, at most twice; the title bar's own Minimize button is never undone.
@@ -406,6 +409,15 @@ const handlers = {
   'db:run': (_e, op, ...args) => databases.run(op, ...args),
   'mcp:run': (_e, op, ...args) => mcp.run(op, ...args),
   'wiki:run': (_e, op, ...args) => wiki.run(op, ...args),
+  'agents:run': async (_e, op, ...args) => {
+    if (op==='journal') {
+      if (!trusted || !root || config.values['wiki.enabled']===false || config.values['agents.enabled']===false) throw Error('Open a trusted project with Wiki and Agents enabled');
+      const info=require('./agentmail').mail(root,[],'journal',{enabled:args[0]});
+      if (info.enabled && args[0]!==undefined) return {...info,path:await factoryJournal.run(true)};
+      return info;
+    }
+    return agents.run(op,...args);
+  },
   'parlament:run': (_e, op, ...args) => parlament.run(op, ...args),
   // A coding agent, started in a terminal of its own in the project, to carry out a decision that a person has accepted.
   'parlament:terminal': async (e, id, agent, cols, rows) => {
@@ -954,6 +966,21 @@ app.whenReady().then(async () => {
     folder: () => config.values['wiki.folder'],
     enabled: () => config.values['wiki.enabled'] !== false,
   });
+  agents = createAgents({
+    root: () => root,
+    trusted: () => trusted,
+    enabled: () => config.values['agents.enabled'] !== false,
+    canRun: () => !!config.values['tasks.enabled'] && !!config.values['tests.enabled'],
+  });
+  factoryJournal = require('./factorywiki').startJournal({
+    root:()=>root,agents,folder:()=>wiki.folder(),
+    enabled:()=>trusted && config.values['wiki.enabled']!==false && config.values['agents.enabled']!==false && !config.policyError,
+  });
+  wakeService = require('./agentwake').startWake({
+    root: () => root, agents, find: require('./agents').findCli,
+    allowed: () => trusted && config.values['agents.enabled'] !== false && !config.policyError &&
+      !config.locked.includes('ai.provider'),
+  });
   parlament = createParlament({
     root: () => root,
     trusted: () => trusted,
@@ -1069,6 +1096,8 @@ app.on('window-all-closed', () => app.quit());
 // A crashed graphics or network process freezes or blanks the window while the app itself carries on.
 app.on('child-process-gone', (_e, details) => store?.log('error', `${details.type} process gone: ${details.reason}`));
 app.on('will-quit', () => {
+  factoryJournal?.stop();
+  wakeService?.stop();
   terminal.killAll();
   mcp?.disposeNow();
   debug?.stop();

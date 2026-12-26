@@ -98,41 +98,42 @@ process.stdin.on('end', async () => {
   const win = page.locator('.card.tool-parlament');
   const palette = async (text) => { await page.keyboard.press('Control+Shift+P'); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
 
-  step('Parlament needs a trusted folder; the button is in the activity bar');
+  step('Only Agents is available before folder trust');
   await page.click('#show-parlament');
-  await page.locator('#status', { hasText: 'Trust this folder' }).waitFor();
-  assert.strictEqual(await win.count(), 0);
+  await win.locator('#agents-view').waitFor();
+  assert.equal(await win.locator('.pl').count(), 0);
+  assert.equal(await win.locator('.pl-navigation button:visible').allTextContents().then(labels => labels.includes('Planning')), false);
   await page.click('#trust-folder');
   await page.waitForSelector('#branch:not([hidden])');
-  await page.click('#show-parlament');
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
   await win.waitFor();
   await win.locator('.pl-welcome', { hasText: 'Put a motion to chartered members' }).waitFor();
-  assert.ok(await win.locator('.pl-none', { hasText: 'No sessions yet' }).isVisible());
+  assert.ok(await win.locator('.pl-none', { hasText: 'Create a brief to compare proposals' }).isVisible());
 
   step('a new motion: a title, the motion, who is called, the material; the form says whose AI tool it is');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   const seats = win.locator('[aria-label="Members to call"] .pl-seat');
-  assert.deepStrictEqual(await seats.locator('span').allTextContents(), ['Product', 'Architect', 'Security', 'Quality', 'Operations', 'UX and Docs', 'The Skeptic']);
-  assert.deepStrictEqual(await seats.evaluateAll((n) => n.map((b) => b.getAttribute('aria-pressed'))), ['true', 'true', 'true', 'true', 'false', 'false', 'true'], 'five are called unless you choose');
+  assert.deepStrictEqual(await seats.locator('span').allTextContents(), ['Product', 'Architect', 'Security', 'Quality', 'Operations', 'UX and Docs', 'Designer', 'Engineer', 'Manager', 'Scrum Master', 'The Skeptic']);
+  assert.deepStrictEqual(await seats.evaluateAll((n) => n.map((b) => b.getAttribute('aria-pressed'))), ['true', 'true', 'true', 'true', 'false', 'false', 'false', 'false', 'false', 'false', 'true'], 'five are called unless you choose');
   await win.locator('.pl-seat', { hasText: 'UX and Docs' }).click();
   assert.match(await win.locator('.pl-who').textContent(), /will be your Claude Code, which sees only what is on this page and the files you attach/);
   assert.deepStrictEqual(await win.locator('[aria-label="AI tool for the members"] .pl-seat').evaluateAll((n) => n.map((b) => [b.textContent, b.getAttribute('aria-pressed')])), [['Claude Code', 'true'], ['Cursor', 'false']], 'both tools on this machine are offered; no setting was needed');
   assert.match(await win.locator('.pl-who').textContent(), /AI help is off in the settings; choosing a tool here is for this session only/);
   assert.ok(await win.locator('label[for="pl-mix"]').isVisible(), 'two tools are installed, so mixing is offered');
   await win.locator('#pl-title').fill('Move sessions to Postgres');
-  await win.locator('button', { hasText: 'Put the motion' }).click();
+  await win.locator('button', { hasText: 'Save brief' }).click();
   await win.locator('.pl-problem', { hasText: 'Write the motion' }).waitFor();
   await win.locator('#pl-motion').fill('Replace Redis with Postgres for session storage, so that we run one service fewer.');
   await win.locator('#pl-files').fill('src/auth.js\n.env\nnotes.txt');
   await win.locator('#pl-diff').check();
   await shot(page, 'parlament-new');
-  await win.locator('button', { hasText: 'Put it and convene' }).click();
+  await win.locator('button', { hasText: 'Run planning review' }).click();
 
   step('the members speak, reply and vote; the session is shown as it goes');
   await win.locator('.pl-head h2', { hasText: 'Move sessions to Postgres' }).waitFor();
   await win.locator('.pl-steps li[aria-current=step]').first().waitFor();
   await win.locator('.pl-head .wk-status', { hasText: /^resolved$/ }).waitFor({ timeout: 60000 });
-  assert.deepStrictEqual(await win.locator('.pl-member h4').allTextContents(), ['Product', 'Architect', 'Security', 'Quality', 'UX and Docs', 'The Skeptic']);
+  assert.deepStrictEqual(await win.locator('.pl-member h4').allTextContents(), ['Product', 'Architect', 'Security', 'Quality', 'UX and Docs', 'Designer', 'Engineer', 'Manager', 'Scrum Master', 'The Skeptic']);
   assert.deepStrictEqual(await win.locator('.pl-member .pl-vote').allTextContents(), ['approve', 'amend', 'approve', 'approve', 'approve', 'reject']);
   assert.ok((await win.locator('.pl-member', { hasText: 'Architect' }).locator('.pl-condition').textContent()).includes('keep a migration path'));
   assert.ok((await win.locator('.pl-member', { hasText: 'Product' }).locator('blockquote').textContent()).includes('is for it, in principle'));
@@ -186,14 +187,14 @@ process.stdin.on('end', async () => {
   await log2.locator('tr', { hasText: 'Move sessions to Postgres' }).locator('.wk-status.s-proposed').waitFor();
   assert.ok((await log2.locator('tr', { hasText: 'Move sessions to Postgres' }).textContent()).includes('Debate:'), 'the log links to the debate');
   await log2.locator('button[title="Close"]').click();
-  await page.click('#show-parlament'); // the window is brought to the front, not made again
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")'); // the window is brought to the front, not made again
   await win.locator('button', { hasText: /^\s*The record\s*$/ }).click();
   const index = page.locator('.card.code', { has: page.locator(`.title[title="docs/wiki/Parlament/${session}/index.md"]`) });
   await index.locator('.md-preview .wk-header').waitFor();
   assert.ok((await index.locator('.md-preview').textContent()).includes('Carried: 4 approve, 1 amend, 1 reject'));
 
   step('accepting is a person\'s decision: it asks, then changes the decision page and the session');
-  await page.click('#show-parlament');
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
   await win.locator('button', { hasText: 'Accept' }).click();
   await win.locator('#pl-reason').waitFor();
   assert.match(await win.locator('.pl-panel', { hasText: 'The decision' }).textContent(), /Anything to say with it\? It is optional/);
@@ -240,7 +241,7 @@ process.stdin.on('end', async () => {
   step('the Researcher answers the members\' questions from the project, and the person can answer over it');
   await page.click('#show-terminal'); // the terminal panel has taken some of the room
   await page.locator('#panel').waitFor({ state: 'hidden' });
-  await page.click('#show-parlament');
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
   await page.evaluate(fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8'));
   problems = () => page.evaluate(async () => (await window.axe.run({ include: ['.card.tool-parlament'] })).violations
     .filter((v) => ['serious', 'critical'].includes(v.impact)).map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`));
@@ -288,7 +289,7 @@ process.stdin.on('end', async () => {
 
   step('a decision that was accepted can be reopened, and the motion carried on');
   assert.ok(await win.locator('button', { hasText: 'Reopen to carry on' }).first().isVisible());
-  assert.strictEqual(await win.locator('button', { hasText: /^\s*Convene again\s*$/ }).count(), 0, 'sitting on a decided motion is not offered');
+  assert.strictEqual(await win.locator('button', { hasText: /^\s*Repeat review\s*$/ }).count(), 0, 'sitting on a decided motion is not offered');
   await win.locator('#pl-reopen').click();
   await win.locator('#pl-reason').waitFor();
   await win.locator('button', { hasText: 'Cancel' }).click();
@@ -308,7 +309,7 @@ process.stdin.on('end', async () => {
   assert.ok(fs.readdirSync(statementsDir).some((n) => /-accept\.md$/.test(n)), 'what was said on accepting is still there');
   assert.strictEqual(calls().length, 17, 'reopening sends nothing');
   // Sit again: the members are told it had been accepted, and why it was reopened.
-  await win.locator('button', { hasText: /^\s*Convene again\s*$/ }).click();
+  await win.locator('button', { hasText: /^\s*Repeat review\s*$/ }).click();
   await page.click('dialog.confirm .yes');
   await until(() => calls().length > 17, 'the members sit again');
   await win.locator('.pl-head .wk-status', { hasText: 'resolved' }).waitFor({ timeout: 90000 });
@@ -331,18 +332,18 @@ process.stdin.on('end', async () => {
   step('a session can be stopped part way, and nobody is written down as absent');
   await page.click('#show-terminal'); // the terminal panel has taken some of the room
   await page.locator('#panel').waitFor({ state: 'hidden' });
-  await page.click('#show-parlament');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('#pl-title').fill('A slow one');
   await win.locator('#pl-motion').fill('SLOW: this motion makes the fake tool wait, so there is time to stop it.');
-  await win.locator('button', { hasText: 'Put it and convene' }).click();
+  await win.locator('button', { hasText: 'Run planning review' }).click();
   await win.locator('.pl-live', { hasText: 'Members are speaking' }).waitFor();
   await win.locator('button', { hasText: 'Stop' }).click();
   await win.locator('.pl-error', { hasText: 'Stopped' }).waitFor();
   const slow = fs.readdirSync(file('docs/wiki/Parlament')).find((n) => /a-slow-one/.test(n));
   assert.ok(!fs.existsSync(file(`docs/wiki/Parlament/${slow}/speeches`)) || fs.readdirSync(file(`docs/wiki/Parlament/${slow}/speeches`)).length === 0, 'no speech page was written');
   await win.locator('.pl-head .wk-status', { hasText: /^motion$/ }).waitFor();
-  await win.locator('button', { hasText: /^Convene$/ }).waitFor();
+  await win.locator('button', { hasText: /^Run review$/ }).waitFor();
   // The person can speak before anyone is convened; it is on record, and told to the members when they do sit.
   await win.locator('#pl-say').fill('Remember that the budget is fixed.');
   await win.locator('button', { hasText: 'Add to the record' }).click();
@@ -353,12 +354,12 @@ process.stdin.on('end', async () => {
   assert.match(read(`docs/wiki/Parlament/${slow}/statements/${slowSaid[0]}`), /type: parlament-statement[\s\S]*Remember that the budget is fixed\./);
 
   step('different tools for different members, when you ask');
-  await page.click('#show-parlament');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('#pl-title').fill('Adopt feature flags');
   await win.locator('#pl-motion').fill('Put risky changes behind feature flags so they can be turned off without a deploy.');
   await win.locator('#pl-mix').check();
-  await win.locator('button', { hasText: 'Put it and convene' }).click();
+  await win.locator('button', { hasText: 'Run planning review' }).click();
   await win.locator('.pl-head h2', { hasText: 'Adopt feature flags' }).waitFor();
   await win.locator('.pl-head .wk-status', { hasText: /^resolved$/ }).waitFor({ timeout: 60000 });
   assert.deepStrictEqual(await win.locator('.pl-member .pl-tool').allTextContents(), ['Claude Code', 'Cursor', 'Claude Code', 'Cursor', 'Claude Code']);
@@ -371,8 +372,8 @@ process.stdin.on('end', async () => {
   await win.locator('.pl-head .wk-status', { hasText: 'enacted' }).waitFor();
 
   step('research: an agent reads the project first, held to reading, and the members debate from what it found');
-  await page.click('#show-parlament');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('#pl-research').waitFor();
   assert.ok(await win.locator('#pl-web').isHidden(), 'the web is a separate question');
   await win.locator('#pl-title').fill('How does the app sign in');
@@ -380,7 +381,7 @@ process.stdin.on('end', async () => {
   await win.locator('#pl-research').check();
   await win.locator('#pl-web').waitFor();
   await win.locator('#pl-web').check();
-  await win.locator('button', { hasText: 'Put it and convene' }).click();
+  await win.locator('button', { hasText: 'Run planning review' }).click();
   await win.locator('.pl-head h2', { hasText: 'How does the app sign in' }).waitFor();
   await win.locator('.pl-head .wk-status', { hasText: /^resolved$/ }).waitFor({ timeout: 60000 });
   const researched = calls().filter((c) => c.research && !c.answers);
@@ -401,8 +402,8 @@ process.stdin.on('end', async () => {
   assert.ok(!(await win.locator('.pl-main').textContent()).includes('null'));
 
   step('a brainstorm: ideas in rounds, a board with a mind map, your steer, and a motion made from it');
-  await page.click('#show-parlament');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('[aria-label="What to do"] .pl-seat', { hasText: 'Brainstorm' }).click();
   await win.locator('h2', { hasText: 'A new brainstorm' }).waitFor();
   assert.ok(await win.locator('label[for="pl-motion"]', { hasText: 'What are we thinking about?' }).isVisible());
@@ -447,20 +448,20 @@ process.stdin.on('end', async () => {
   await shot(page, 'parlament-brainstorm');
   // From ideas to a decision.
   await win.locator('button', { hasText: 'Make a motion from this' }).click();
-  await win.locator('h2', { hasText: 'A new motion' }).waitFor();
+  await win.locator('h2', { hasText: 'New planning brief' }).waitFor();
   assert.strictEqual(await win.locator('#pl-title').inputValue(), 'Decide: Where could session data live');
   assert.match(await win.locator('#pl-motion').inputValue(), /The shortlist was:[\s\S]*Cache sessions in memory[\s\S]*Decide: move sessions to Postgres/);
   assert.ok((await win.locator('#pl-files').inputValue()).endsWith(`${slugB}/board.md`), 'the board is attached');
   assert.strictEqual(await win.locator('[aria-label="What to do"] .pl-seat[aria-pressed=true]').textContent(), 'Decide something');
-  await win.locator('button', { hasText: 'Put the motion' }).click();
+  await win.locator('button', { hasText: 'Save brief' }).click();
   await win.locator('.pl-head h2', { hasText: 'Decide: Where could session data live' }).waitFor();
-  await win.locator('button', { hasText: /^Convene$/ }).waitFor();
+  await win.locator('button', { hasText: /^Run review$/ }).waitFor();
   assert.strictEqual(await win.locator('.pl-head .pl-tool', { hasText: 'brainstorm' }).count(), 0);
   assert.match(read(`docs/wiki/Parlament/${fs.readdirSync(file('docs/wiki/Parlament')).find((n) => /decide-where-could/.test(n))}/motion.md`), /board\.md/);
 
   step('an inquiry: the Researcher answers the members\' questions between the speeches and the replies, and every member hears the answers');
-  await page.click('#show-parlament');
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('#pl-inquiry').waitFor();
   assert.ok(await win.locator('#pl-iweb').isHidden(), 'the web is a separate question');
   assert.ok(!(await win.locator('#pl-inquiry').isChecked()), 'it is off unless asked for');
@@ -470,7 +471,7 @@ process.stdin.on('end', async () => {
   await win.locator('#pl-iweb').waitFor();
   assert.deepStrictEqual(await problems(), [], 'no serious accessibility problems in the form with the inquiry');
   const beforeInquiry = calls().length;
-  await win.locator('button', { hasText: 'Put it and convene' }).click();
+  await win.locator('button', { hasText: 'Run planning review' }).click();
   await win.locator('.pl-head h2', { hasText: 'Should we freeze the schema' }).waitFor();
   await win.locator('.pl-head .wk-status', { hasText: /^resolved$/ }).waitFor({ timeout: 90000 });
   const sitting = calls().slice(beforeInquiry);
@@ -503,7 +504,7 @@ process.stdin.on('end', async () => {
   // Switched off for the next sitting from the floor: nobody is asked.
   await win.locator('#pl-floor-inquiry').uncheck();
   const beforeAgain = calls().length;
-  await win.locator('button', { hasText: /^\s*Convene again\s*$/ }).click();
+  await win.locator('button', { hasText: /^\s*Repeat review\s*$/ }).click();
   await page.click('dialog.confirm .yes');
   await until(() => calls().length === beforeAgain + sitting.length - 1 && /status: resolved/.test(read(`${dirC}/index.md`)), 'the second sitting is done');
   assert.ok(calls().slice(beforeAgain).every((c) => !c.answers), 'the Researcher was not asked this time');
@@ -511,7 +512,7 @@ process.stdin.on('end', async () => {
   assert.ok(!/## The inquiry/.test(read(`${dirC}/minutes.md`)));
 
   step('rejecting is a decision too');
-  await page.click('#show-parlament');
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
   await win.locator('.pl-session', { hasText: 'Adopt feature flags' }).click();
   await win.locator('.pl-head h2', { hasText: 'Adopt feature flags' }).waitFor();
   await win.locator('button', { hasText: 'Reject' }).click();
@@ -520,10 +521,10 @@ process.stdin.on('end', async () => {
   await win.locator('.pl-head .wk-status', { hasText: 'closed' }).waitFor();
 
   step('axe: no serious accessibility problems in the form or the floor');
-  await page.click('#show-parlament');
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
   await page.evaluate(fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8'));
   assert.deepStrictEqual(await problems(), []);
-  await win.locator('.pl-list button', { hasText: 'New motion' }).click();
+  await win.locator('.pl-list button', { hasText: 'New brief' }).click();
   await win.locator('#pl-title').waitFor();
   assert.deepStrictEqual(await problems(), []);
   step('commands and menu');
@@ -539,15 +540,15 @@ process.stdin.on('end', async () => {
   const policy = path.join(tmp, 'policy.json');
   fs.writeFileSync(policy, JSON.stringify({ 'ai.provider': '' }));
   ({ app, page } = await launch({ ATELIER_POLICY: policy }));
-  await page.click('#show-parlament');
-  await page.locator('.card.tool-parlament .pl-list button', { hasText: 'New motion' }).click();
+  await page.click('#show-parlament'); await page.click('.pl-navigation button:text-is("Planning")');
+  await page.locator('.card.tool-parlament .pl-list button', { hasText: 'New brief' }).click();
   assert.match(await page.locator('.card.tool-parlament .pl-who').textContent(), /AI is turned off by your organisation/);
   await page.locator('.card.tool-parlament #pl-title').fill('No AI today');
   await page.locator('.card.tool-parlament #pl-motion').fill('A motion that is written but cannot be convened.');
-  await page.locator('.card.tool-parlament button', { hasText: 'Put the motion' }).click();
+  await page.locator('.card.tool-parlament button', { hasText: 'Save brief' }).click();
   await page.locator('.card.tool-parlament .pl-head h2', { hasText: 'No AI today' }).waitFor();
   const before = calls().length;
-  await page.locator('.card.tool-parlament button', { hasText: /^Convene$/ }).click();
+  await page.locator('.card.tool-parlament button', { hasText: /^Run review$/ }).click();
   await page.locator('.card.tool-parlament .pl-problem', { hasText: 'AI is turned off' }).waitFor();
   assert.strictEqual(calls().length, before, 'nothing was sent');
   await app.close().catch(() => {});

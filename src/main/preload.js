@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('api', {
   db: call('db:run'),
   mcp: call('mcp:run'),
   wiki: call('wiki:run'),
+  agents: call('agents:run'),
   parlament: call('parlament:run'),
   parlamentTerminal: call('parlament:terminal'),
   // Returns a way to stop listening, for a window that is closed.

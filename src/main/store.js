@@ -123,6 +123,7 @@ const DEFAULTS = {
   'diagrams.theme': 'auto', // auto (follows the colour theme), default, dark, forest or neutral
   'wiki.enabled': true, // the project's wiki: Markdown pages in a folder, with a page tree, search and a decision log
   'wiki.folder': 'docs/wiki', // inside the project; only the person's settings or policy, never the project
+  'agents.enabled': true, // the project's agents in one place: a roster, installed tools, and local project messages
   'parlament.enabled': true, // Parlament: chartered members debate a motion with the person's own AI tool, and the Clerk writes it up in the wiki
   'parlament.mix': false, // give different members different AI tools, when more than one is installed
   'parlament.concurrency': 3, // members asked at the same time
@@ -146,7 +147,14 @@ async function writeAtomic(file, text, mode) {
     } finally {
       await handle.close();
     }
-    await fs.rename(temp, file);
+    // Windows indexers can briefly hold a newly written file without delete sharing.
+    for (let retry = 0; ; retry++) {
+      try { await fs.rename(temp, file); break; }
+      catch (err) {
+        if (process.platform !== 'win32' || retry >= 5 || !['EPERM','EBUSY','EACCES'].includes(err.code)) throw err;
+        await new Promise(resolve => setTimeout(resolve, 15 * 2 ** retry));
+      }
+    }
   } catch (err) {
     await fs.rm(temp, { force: true });
     throw err;
@@ -235,7 +243,7 @@ function createStore(dir, policyFile) {
       // A policy that cannot be read must not silently leave everything open.
       if (err.code !== 'ENOENT') {
         policyError = `Policy file ${policyFile} is not readable`;
-        policy = { 'terminal.enabled': false, 'languageServers.enabled': false, 'security.requireTrust': true, 'browser.allowedHosts': ['localhost', '127.0.0.1'], 'ai.provider': '', 'integrations.enabled': false, 'kubernetes.enabled': false, 'database.enabled': false, 'mcp.enabled': false, 'parlament.enabled': false, 'tests.enabled': false, 'tasks.enabled': false, 'debugger.enabled': false };
+        policy = { 'terminal.enabled': false, 'languageServers.enabled': false, 'security.requireTrust': true, 'browser.allowedHosts': ['localhost', '127.0.0.1'], 'ai.provider': '', 'integrations.enabled': false, 'kubernetes.enabled': false, 'database.enabled': false, 'mcp.enabled': false, 'parlament.enabled': false, 'agents.enabled': false, 'tests.enabled': false, 'tasks.enabled': false, 'debugger.enabled': false };
       }
     }
     const user = clean(await readJsonc(file('settings.json'), {}));

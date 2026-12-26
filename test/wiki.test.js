@@ -190,8 +190,11 @@ test('pages are read from the folder, changes show up, and search finds words by
     await put('docs/wiki/huge.md', 'x'.repeat(600 * 1024));
     await fs.mkdir(path.join(tmp, 'outside'));
     await fs.writeFile(path.join(tmp, 'outside', 'secret.md'), '# Secret');
-    await fs.symlink(path.join(tmp, 'outside', 'secret.md'), path.join(root, 'docs/wiki/link.md'));
-    const files = async () => (await fs.readdir(root, { recursive: true })).filter((p) => !p.includes('node_modules')).map((p) => p.split(path.sep).join('/'));
+    // A junction exercises the same path boundary without requiring Windows symlink privileges.
+    const junction = process.platform === 'win32';
+    if (junction) await fs.symlink(path.join(tmp,'outside'),path.join(root,'docs/wiki/link'),'junction');
+    else await fs.symlink(path.join(tmp, 'outside', 'secret.md'), path.join(root, 'docs/wiki/link.md'));
+    const files = async () => (await fs.readdir(root, { recursive: true })).concat(junction ? ['docs/wiki/link/secret.md'] : []).filter((p) => !p.includes('node_modules')).map((p) => p.split(path.sep).join('/'));
     let enabled = true;
     const wiki = createWiki({ root: () => root, files, folder: () => 'docs/wiki', enabled: () => enabled });
     const found = await wiki.run('index');

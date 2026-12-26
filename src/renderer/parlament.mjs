@@ -1,4 +1,4 @@
-// The Parlament window: sessions on the left; on the right a form for a new motion, or the floor of a session, where members speak, reply and
+// The Agent Code Factory window: sessions on the left; on the right a form for a new motion, or the floor of a session, where members speak, reply and
 // vote, the Clerk's record grows, and a person accepts or rejects what the chamber recommends. Nothing is kept here: the session is
 // read back from its pages every time the main process says something changed.
 import { codicon } from './icons.mjs';
@@ -35,7 +35,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
   let drafts = { say: '', reason: '', answers: {}, editing: {}, web: false, inquiry: null, inquiryWeb: null }; // inquiry: null means the session's own choice // what is typed and not yet sent, kept when the window is drawn again
 
   const list = el('nav', { className: 'pl-list' });
-  list.setAttribute('aria-label', 'Sessions of Parlament');
+  list.setAttribute('aria-label', 'Planning history');
   const main = el('div', { className: 'pl-main' });
   body.append(el('div', { className: 'pl' }, list, main));
 
@@ -71,7 +71,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     const shown = JSON.stringify([mode === 'floor' ? current?.id : null, sessions.map((x) => [x.id, x.title, x.status, x.running, x.date])]);
     if (shown === lastList) return;
     lastList = shown;
-    const fresh = el('button', { type: 'button', className: 'text primary' }, codicon('add'), 'New motion');
+    const fresh = el('button', { type: 'button', className: 'text primary' }, codicon('add'), 'New brief');
     fresh.addEventListener('click', () => { mode = 'new'; problem = ''; prefill = null; newKind = 'motion'; draw(); });
     const items = sessions.length ? el('ul', { className: 'pl-sessions' }, ...sessions.map((s) => {
       const b = el('button', { type: 'button', className: 'pl-session' }, el('span', { className: 'pl-title', textContent: s.title }),
@@ -79,7 +79,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
       if (mode === 'floor' && current?.id === s.id) b.setAttribute('aria-current', 'true');
       b.addEventListener('click', () => select(s.id));
       return el('li', {}, b);
-    })) : el('p', { className: 'pl-none', textContent: 'No sessions yet. Put a motion to the members.' });
+    })) : el('p', { className: 'pl-none', textContent: 'Create a brief to compare proposals.' });
     list.replaceChildren(el('div', { className: 'pl-list-head' }, el('h2', { textContent: 'Sessions' }), fresh), items);
   }
 
@@ -93,7 +93,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     const kinds = el('div', { className: 'pl-seats' });
     kinds.setAttribute('role', 'group');
     kinds.setAttribute('aria-label', 'What to do');
-    for (const [id, label, icon] of [['motion', 'Decide something', 'law'], ['brainstorm', 'Brainstorm', 'lightbulb']]) {
+    for (const [id, label, icon] of [['motion', 'Review a proposal', 'law'], ['brainstorm', 'Brainstorm', 'lightbulb']]) {
       const b = el('button', { type: 'button', className: 'pl-seat' }, codicon(icon), el('span', { textContent: label }));
       b.setAttribute('aria-pressed', String(newKind === id));
       b.addEventListener('click', () => { prefill = { title: title.value, motion: motion.value, files: files.value }; newKind = id; draw(); });
@@ -171,22 +171,22 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
       draw();
       if (andConvene) await convene(false, mix.checked, tool);
     };
-    const put = el('button', { type: 'button', className: 'text' }, thinking ? 'Save it' : 'Put the motion');
-    const go = el('button', { type: 'button', className: 'text primary' }, codicon('play'), thinking ? 'Start brainstorming' : 'Put it and convene');
+    const put = el('button', { type: 'button', className: 'text' }, thinking ? 'Save it' : 'Save brief');
+    const go = el('button', { type: 'button', className: 'text primary' }, codicon('play'), thinking ? 'Start brainstorming' : 'Run planning review');
     put.addEventListener('click', () => make(false));
     go.addEventListener('click', () => make(true));
     const tools = info.available.length > 1
       ? el('label', { className: 'pl-check', htmlFor: 'pl-mix' }, mix, ` Give members different tools (${info.available.map((a) => TOOLS[a] ?? a).join(', ')}), for opinions that do not all come from one model`)
       : null;
     main.replaceChildren(...[
-      el('h2', { textContent: thinking ? 'A new brainstorm' : 'A new motion' }),
+      el('h2', { textContent: thinking ? 'A new brainstorm' : 'New planning brief' }),
       el('div', { className: 'pl-field' }, el('span', { className: 'pl-label', textContent: 'What do you want to do?' }), kinds),
       el('p', { className: 'pl-lead', textContent: thinking
         ? 'Each member offers ideas from their own point of view, then they build on one another. You can add your own and say which to pursue, run another round, and when you are ready turn the best into a motion to decide.'
         : 'The members debate it before anyone builds anything. The Clerk writes everything up as pages of the wiki, and a decision is only accepted when you accept it.' }),
       el('div', { className: 'pl-field' }, el('label', { htmlFor: 'pl-title', textContent: 'Title' }), title),
-      el('div', { className: 'pl-field' }, el('label', { htmlFor: 'pl-motion', textContent: thinking ? 'What are we thinking about?' : 'The motion' }), motion),
-      el('div', { className: 'pl-field' }, el('span', { className: 'pl-label', id: 'pl-seats-label', textContent: 'Who is called' }), seats,
+      el('div', { className: 'pl-field' }, el('label', { htmlFor: 'pl-motion', textContent: thinking ? 'What are we thinking about?' : 'The brief' }), motion),
+      el('div', { className: 'pl-field' }, el('span', { className: 'pl-label', id: 'pl-seats-label', textContent: 'Review personas' }), seats,
         el('p', { className: 'pl-hint', textContent: thinking ? 'The Speaker writes the board after each round. Nobody votes in a brainstorm.' : 'The Speaker chairs and writes the resolution, and the Clerk records. Neither votes.' })),
       el('div', { className: 'pl-field' }, el('label', { htmlFor: 'pl-files', textContent: 'Material (optional)' }), files,
         el('div', { className: 'pl-row' }, attach, el('label', { className: 'pl-check', htmlFor: 'pl-diff' }, diff, ' Include my uncommitted changes')),
@@ -206,7 +206,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
   async function convene(again, mix, provider) {
     if (!current) return;
     const thinking = current.kind === 'brainstorm';
-    if (again && !thinking && !(await confirm('Convene this session again? The speeches, votes and minutes are written again; the decision page is rewritten.', { ok: 'Convene again' }))) return;
+    if (again && !thinking && !(await confirm('Convene this session again? The speeches, votes and minutes are written again; the decision page is rewritten.', { ok: 'Repeat review' }))) return;
     const inquiry = drafts.inquiry ?? current.inquiry;
     const choice = { inquiry, inquiryWeb: inquiry && (drafts.inquiryWeb ?? current.inquiryWeb) };
     await attempt(() => api.parlament(thinking ? 'brainstorm' : 'convene', current.id, { ...(mix === undefined ? {} : { mix }), ...(provider ? { provider } : {}), ...choice }));
@@ -279,7 +279,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     const spoke = voters.length > 0 && voters.every((m) => m.speech !== 'waiting');
     const replied = voters.length > 0 && voters.every((m) => m.reply !== 'waiting');
     const list2 = [
-      ['The motion', true], ...(s.research || s.pages.research ? [['Research', !!s.pages.research]] : []), ['Speeches', spoke], ...(s.inquiry || s.pages.inquiry ? [['Inquiry', !!s.pages.inquiry || replied]] : []), ['Replies and votes', replied], ['Resolution', !!s.decision],
+      ['The brief', true], ...(s.research || s.pages.research ? [['Research', !!s.pages.research]] : []), ['Speeches', spoke], ...(s.inquiry || s.pages.inquiry ? [['Inquiry', !!s.pages.inquiry || replied]] : []), ['Replies and votes', replied], ['Resolution', !!s.decision],
       ['Decision enacted', ['enacted', 'closed'].includes(s.status)], ['Carried out and reviewed', !!s.review],
     ];
     const at = list2.findIndex(([, done]) => !done);
@@ -510,7 +510,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     lastFloor = shown;
     const s = current;
     if (!s) {
-      replaceFloor(el('div', { className: 'pl-welcome' }, codicon('organization'), el('h2', { textContent: 'Parlament' }),
+      replaceFloor(el('div', { className: 'pl-welcome' }, codicon('organization'), el('h2', { textContent: 'Agent Code Factory' }),
         el('p', { textContent: 'Put a motion to chartered members, who speak, answer one another and vote with your own AI tool. The Clerk writes it all up in the wiki, and you decide.' })));
       return;
     }
@@ -520,7 +520,7 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     const decided = !!s.decision && ['accepted', 'rejected'].includes(s.decision.status);
     const convening = decided
       ? el('button', { type: 'button', className: 'text primary', disabled: !!sitting }, codicon('debug-restart'), 'Reopen to carry on')
-      : el('button', { type: 'button', className: 'text primary', disabled: !!sitting }, codicon(thinking ? 'lightbulb' : 'play'), thinking ? (s.round ? 'Another round' : 'Start brainstorming') : ['motion'].includes(s.status) ? 'Convene' : 'Convene again');
+      : el('button', { type: 'button', className: 'text primary', disabled: !!sitting }, codicon(thinking ? 'lightbulb' : 'play'), thinking ? (s.round ? 'Another round' : 'Start brainstorming') : ['motion'].includes(s.status) ? 'Run review' : 'Repeat review');
     if (!picked) picked = info.available.includes(s.provider) ? s.provider : info.available.includes(info.current) ? info.current : info.available[0] ?? '';
     convening.addEventListener('click', () => { if (decided) askReopen('top'); else convene(!thinking && s.status !== 'motion', undefined, picked); });
     const tools = el('div', { className: 'pl-seats' });
@@ -538,13 +538,17 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
     stop.addEventListener('click', async () => { await attempt(() => api.parlament('stop', s.id)); });
     const actions = el('div', { className: 'pl-row' }, sitting ? stop : convening, tools.childElementCount ? tools : null,
       el('button', { type: 'button', className: 'text', onclick: () => openPath(s.pages.index) }, codicon('book'), 'The record'),
-      s.pages.motion ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.motion) }, 'The motion') : null,
+      s.pages.motion ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.motion) }, 'The brief') : null,
       s.pages.votes ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.votes) }, 'Votes') : null,
       s.pages.minutes ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.minutes) }, 'Minutes') : null,
-      s.pages.hansard ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.hansard) }, 'Hansard') : null,
+      s.pages.hansard ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.hansard) }, 'Transcript') : null,
       s.pages.inquiry ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.inquiry) }, 'The inquiry') : null,
       s.pages.board ? el('button', { type: 'button', className: 'pl-link', onclick: () => openPath(s.pages.board) }, 'The board') : null);
 
+    if (s.decision?.status === 'accepted' && args.hasBoard?.()) {
+      actions.prepend(el('button',{type:'button',className:'text primary',textContent:'Create delivery goal',
+        onclick:()=>args.deliver({title:s.title.slice(0,120),detail:(s.decision.path+'\n'+s.motion).slice(0,1500)})}));
+    }
     const live = sitting ? el('p', { className: 'pl-live', role: 'status' }, codicon('loading'), ` ${STAGES[sitting.stage] ?? 'Sitting'}: ${sitting.done} of ${sitting.total}`) : null;
     const error = s.error && !sitting ? el('p', { className: 'pl-error', role: 'alert' }, codicon('error'), ` ${s.error}`) : null;
 
@@ -577,10 +581,10 @@ export function parlamentTool(body, { api, wiki, openPath, confirm, report, open
       }
       decision = el('section', { className: 'pl-panel' }, el('h3', { textContent: 'The decision' }),
         el('p', {}, el('span', { className: `wk-status s-${status}`, textContent: status }), ` ${s.summary}. The chamber recommends to ${s.recommendation}. `, open),
-        status === 'proposed' ? el('p', { className: 'pl-hint', textContent: 'Parlament only recommends. Accepting is yours to do; it changes the decision page and the decision log.' }) : null, choose);
+        status === 'proposed' ? el('p', { className: 'pl-hint', textContent: 'Agent Code Factory only recommends. Accepting is yours to do; it changes the decision page and the decision log.' }) : null, choose);
     }
     replaceFloor(...[head, actions, deciding === 'reopen' && reopenAt === 'top' && decided ? reopenForm(s) : null, live, error, steps(s),
-      el('section', { className: 'pl-panel' }, el('h3', { textContent: 'The motion' }), el('p', { className: 'pl-motion', textContent: s.motion })), researchPanel(s),
+      el('section', { className: 'pl-panel' }, el('h3', { textContent: 'The brief' }), el('p', { className: 'pl-motion', textContent: s.motion })), researchPanel(s),
       el('section', { className: 'pl-chamber' }, ...s.members.map((m) => member(m, s))), questionsPanel(s), boardPanel(s), sayPanel(s), decision, carryOut(s)].filter(Boolean));
   }
 

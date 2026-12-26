@@ -34,7 +34,7 @@ export function welcomeTool(body, { api, commands, run, openFolder, settings, sa
   action('new-file', 'New file', 'file.new');
   action('type-hierarchy', 'New diagram: mind map, flowchart, sequence…', 'diagram.new');
   action('book', 'Wiki: new page from a template', 'wiki.new');
-  action('law', 'Parlament: put a motion to the members', 'parlament.new');
+  action('law', 'Agent Code Factory: tickets and agents', 'view.parlament');
   action('folder-opened', 'Open folder…', 'folder.open');
   action('repo-clone', 'Clone a repository…', 'git.clone');
   action('terminal', 'Open a terminal on the canvas', 'canvas.terminal');

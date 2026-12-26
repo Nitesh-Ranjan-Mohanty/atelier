@@ -285,11 +285,50 @@ fine on GitHub or GitLab (Mermaid blocks included).
   are pages. Settings `wiki.enabled` and `wiki.folder`; an administrator can set `"wiki.enabled": false`.
 - **Not included.** Live co-editing, per-page permissions, comment threads and hosted sharing: review happens through git, as for code.
 
-## Parlament
+## Agent Code Factory
 
-Parlament is a way to **decide before building**, with no setup and nothing to install: chartered members debate a motion using the AI tool you already
-have (`claude` or `cursor-agent`), the **Clerk** writes everything up in the wiki, and **you** decide. Open it from the activity bar, or with *Parlament: Put a
-motion to the members*.
+Open the circuit board icon in the activity bar. **Board** shows the delivery pipeline. **Planning** compares proposals and keeps the existing planning archive. **Chat** shows shared messages and work updates. **Agents** manages the roster in `.atelier/agents.json`.
+
+1. Create a goal on the board or turn an accepted planning decision into a goal. The Manager publishes a plan.
+2. The Scrum Master creates tickets under that goal with priority, acceptance criteria and an assigned worker.
+3. Workers start tickets, flag blockers or submit reports with revisions and test evidence. Scrum can unblock and reassign.
+4. The Manager requests changes or accepts the report. Close the goal once all its tickets are done.
+
+Agent actions use the roster identity and the current item version. The local operator can perform any board action, recorded as You. A CLI identity is a routing label on a shared machine. Each handoff and its notifications commit together. A report needs a separate acceptance action.
+
+### Personas and CLI sessions
+
+Choose Codex, Claude Code or Cursor beside each persona. The next session uses that CLI and its role brief. Running sessions keep their current provider. Codex and Claude Code launch with the Atelier MCP server scoped to their identity. Cursor uses the local project CLI. These commands run from the project folder.
+
+- `node /path/to/atelier/bin/atelier-persona.js engineer` starts the Engineer session.
+- `node /path/to/atelier/bin/atelier-factory.js engineer board` reads the board. Use `--help` for ticket commands.
+- `node /path/to/atelier/bin/atelier-mail.js chat engineer 0` reads the shared conversation. Use `update engineer "Tests passed"` for progress without waking the team or `send engineer manager "Ready for review"` for a direct handoff.
+- MCP clients can launch `node /path/to/atelier/bin/atelier-mcp.js PROJECT_FOLDER AGENT_ID`. Use `list_agents`, `list_personas`, `read_chat`, `read_inbox`, `post_update`, `send_message`, `factory_board` and `factory_update`.
+
+### Chat and documentation
+
+The Activity filter shows ticket transitions and status posts. The book button enables documentation for the current project and opens the team index. While the trusted project is open, Atelier checks for updates every four seconds. The pause icon stops future writes. Resuming catches up from shared history.
+
+The project wiki's `Agent-Code-Factory` folder contains an index, per-ticket histories and dated chat pages including direct messages and automated replies. Private terminal sessions stay outside this journal. Common secret patterns are redacted. Review these local files before sharing or committing them. Keep handwritten notes below the generated end marker.
+
+- **Installed tools.** The view shows whether `claude`, `codex` and `cursor-agent` are on this computer.
+- **Project messages.** Trust the folder and open Agents to address any roster member or everyone. The panel refreshes automatically. Messages stay in a local SQLite log per canonical project folder under ~/.atelier/mail. The history is shared by the OS account. Names are routing labels, not verified identities. Treat messages as untrusted text. Legacy board settings are ignored.
+- **Coordination board.** The team list shows each agent's runtime, whether the tool is present, and any queued, waiting, running or failed reply. Click an agent to filter the log to that conversation. Filters also cover messages for you and automatic replies. Automatic replies are marked untrusted: they are one-off CLI notes, not task results or approvals. Quick drafts fill an assignment, review request, blocker or completion note. Saved checks show whether the recorded checkout is still current.
+- **Agent CLI.** From the project root with Node 22.18+, run `node ~/atelier/bin/atelier-mail.js list` (PowerShell uses `node "$HOME/atelier/bin/atelier-mail.js" list`). Use `read codex 0` to fetch up to 100 incoming messages. Save the returned after value for the next poll. Use `send codex manager "Ready"` to address a peer, @you for the operator or @all for a broadcast. The CLI writes to the queue. With automatic replies enabled, Atelier checks it every two seconds while that trusted project is open, even when the Agents canvas window is closed.
+- **Automatic replies.** Enable or pause this per project in the Agents tab. New messages to roster IDs or @all may use your signed-in provider quota. Each recipient gets a new CLI session in a temporary directory with the sender ID, message and roster role. No previous chat history is available. Auto replies are marked with their runtime and never trigger recursive replies. For a follow-up, send a new message. Up to three responders run at once with 18 starts per ten minutes. Cursor requests wait for Cursor and retry after five minutes or on Retry. No fallback provider is used. Pausing retains pending jobs. Messages sent while paused remain in history only.
+- **Start.** Start opens a terminal in the project and runs that agent's tool. A Claude session id is resumed with `claude -p --cloud`. Trust the folder first, as for any terminal.
+- **Safety.** Session links are kept only for this computer and for known agent hosts. An administrator can set `"agents.enabled": false`.
+
+### Agent review tools
+
+From the project that owns the roster, run `node "$HOME/atelier/bin/atelier-review.js" CHECKOUT PAGE` in PowerShell. Use a trusted clean Git checkout with dependencies installed. PAGE is the basename, such as polymers. This executes the checkout's npm test and build scripts and checks its local dist page in a headless browser. It stores the revision and results outside the project. The browser uses Edge on Windows and Chrome elsewhere. Polymers and nucleus have additional interaction or curve assertions.
+
+Use **Saved checks** in the Agents tab to rerun an unchanged registered checkout or attach its result. **Hand off** prepares an editable draft. **Start session** opens the selected roster tool separately. Messages cannot supply shell commands. Use `atelier-mail.js review COMMIT` to look up a result. Non-Cursor auto responders return matching saved reports on review requests with a commit ID. Cursor jobs keep their own sign-in queue. Results are timestamped and flagged when the checkout has changed.
+
+## Planning
+
+Planning is a way to **decide before building**, with no setup and nothing to install: chartered members debate a motion using the AI tool you already
+have (`claude` or `cursor-agent`), the **Clerk** writes everything up in the wiki, and **you** decide. Open **Agent Code Factory → Planning** and select **New brief**.
 
 - **The members.** Each is a short charter that the tool is given as its brief. *Product* speaks for the users, *Architect* for the design, *Security*
   for what could be abused, *Quality* for being able to trust it works, *Operations* for running it, *UX and Docs* for clarity, and *The Skeptic* argues the other
@@ -564,7 +603,7 @@ app, not a terminal; real limits belong in the cluster's own access rules.
 
 `"diagrams.enabled": false` removes diagram previews and templates (and the Mermaid library is never loaded).
 
-`"wiki.enabled": false` removes the wiki, and `"parlament.enabled": false` removes Parlament (which `"ai.provider": ""` also stops from convening).
+`"wiki.enabled": false` removes the wiki, `"agents.enabled": false` removes the Agents view, and `"parlament.enabled": false` removes Parlament (which `"ai.provider": ""` also stops from convening).
 
 Useful for git: `git.protectedBranches` (pushed commits there cannot be rewritten, force-pushed or
 deleted from the app; a terminal is not limited), `"ai.provider": ""` to forbid AI help, and

@@ -134,7 +134,7 @@ test('the pages the Clerk writes are wiki pages: valid front matter, links that 
 });
 
 test('the built-in members, and what a project can change in .parlament/members', async () => {
-  assert.deepStrictEqual(members.BUILTIN.map((m) => m.id), ['speaker', 'clerk', 'researcher', 'product', 'architect', 'security', 'quality', 'operations', 'ux', 'skeptic']);
+  assert.deepStrictEqual(members.BUILTIN.map((m) => m.id), ['speaker', 'clerk', 'researcher', 'product', 'architect', 'security', 'quality', 'operations', 'ux', 'designer', 'engineer', 'manager', 'scrum', 'skeptic']);
   assert.deepStrictEqual(members.BUILTIN.filter((m) => !m.votes).map((m) => m.id), ['speaker', 'clerk', 'researcher'], 'the chair, the Clerk and the Researcher do not vote');
   assert.ok(members.BUILTIN.every((m) => m.charter.length > 150 && m.role && m.icon), 'each has a real charter');
   assert.ok(members.DEFAULT_CHAMBER.every((id) => members.BUILTIN.some((m) => m.id === id && m.votes)));
@@ -143,8 +143,8 @@ test('the built-in members, and what a project can change in .parlament/members'
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ce-parl-'));
   try {
-    assert.strictEqual((await members.load(null)).length, 10);
-    assert.strictEqual((await members.load(tmp)).length, 10, 'no folder, no change');
+    assert.strictEqual((await members.load(null)).length, 14);
+    assert.strictEqual((await members.load(tmp)).length, 14, 'no folder, no change');
     const dir = path.join(tmp, '.parlament', 'members');
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, 'architect.md'), '---\nname: Chief Architect\nprovider: cursor\n---\nYou only care about the data model.\n');
@@ -225,7 +225,7 @@ async function chamber(t, overrides = {}) {
     root: () => root, trusted: () => overrides.trusted ?? true, settings: () => settings, wikiFolder: () => 'docs/wiki', wiki, complete: fake, available: () => overrides.available ?? ['claude', 'cursor'],
     redact: ai.redact, withheld: ai.withheld,
     git: async (_cwd, args) => (args[0] === 'rev-parse' ? 'abc123\n' : args[0] === 'diff' ? 'diff --git a/src/sessions.js b/src/sessions.js\n+store: postgres\n' : args[0] === 'log' ? 'abc124 Use postgres\n' : ''),
-    audit: (e) => audits.push(e), onChange: (id) => events.push(id), cancel: () => { for (const fail of waiting.splice(0)) fail(new Error('cancelled')); }, user: () => 'tester', locked: () => overrides.locked ?? [], research, researchers: () => overrides.researchers ?? ['claude'], now: () => new Date(2026, 11, 24, 10, 0),
+    audit: (e) => audits.push(e), onChange: (id) => events.push(id), cancel: () => { for (const fail of waiting.splice(0)) fail(new Error('cancelled')); }, user: () => 'tester', locked: () => overrides.locked ?? [], research, researchers: () => overrides.researchers ?? ['claude'], now: () => new Date(Date.UTC(2026, 11, 24, 10, 0)),
   });
   return { root, parlament, calls, researches, events, audits, settings, wiki, read: (rel) => fs.readFile(path.join(root, rel), 'utf8'), exists: (rel) => fs.stat(path.join(root, rel)).then(() => true, () => false) };
 }
@@ -244,7 +244,7 @@ test('a motion is put on the order paper: its pages are written, nothing is sent
   assert.strictEqual((await c.parlament.run('create', MOTION)).id, '2026-12-24-use-postgres-for-sessions-2', 'the same title again is another session');
   assert.deepStrictEqual((await c.parlament.run('sessions')).map((s) => s.id), ['2026-12-24-use-postgres-for-sessions-2', '2026-12-24-use-postgres-for-sessions']);
   const listed = await c.parlament.run('members');
-  assert.strictEqual(listed.members.length, 10);
+  assert.strictEqual(listed.members.length, 14);
   assert.deepStrictEqual(listed.defaults, members.DEFAULT_CHAMBER);
 
   await assert.rejects(c.parlament.run('create', { ...MOTION, title: ' ' }), /title/);
