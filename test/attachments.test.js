@@ -1,0 +1,27 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {mail}=require('../src/main/agentmail');
+const {fromProject}=require('../src/main/attachments');
+const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+test('designer shares a durable file with the ticket, activity stream and engineer',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'acf-file-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const agents=[{id:'designer'},{id:'engineer'}];
+ const db=(action,input)=>mail(root,agents,action,input,root);
+ const board=input=>db('factory',{agent:'@you',input});
+ const g=board({action:'goal',title:'Gallery',detail:'Look'});
+ fs.writeFileSync(path.join(root,'frame.png'),bytes);
+ const files=[await fromProject(root,'frame.png')];
+ const [f]=db('share',{agent:'designer',item:g.id,files});
+ fs.unlinkSync(path.join(root,'frame.png'));
+ assert.equal(board({action:'board'}).items[0].attachments[0].author,'designer');
+ assert.equal(db('read').messages.at(-1).attachments[0].id,f.id);
+ assert.deepEqual(Buffer.from(db('attachment',{id:f.id}).data),bytes);
+ db('send',{from:'designer',to:'engineer',body:'Review',files});
+ assert.equal(db('read',{agent:'engineer'}).messages[0].attachments[0].name,'frame.png');
+ const before=db('read').messages.length;
+ assert.throws(()=>db('share',{item:g.id,agent:'designer',files:[{name:'bad.png',bytes:Buffer.from('bad')}]}));
+ assert.throws(()=>db('send',{from:'designer',to:'engineer',body:'bad',files:[{name:'bad.exe',bytes}]}));
+ assert.equal(db('read').messages.length,before);
+ await assert.rejects(fromProject(root,'../private.png'));
+});

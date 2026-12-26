@@ -1,5 +1,6 @@
 'use strict';
 // Shell processes behind the terminal panel.
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const pty = require('node-pty');
@@ -12,16 +13,39 @@ const BATCH_BYTES = 32 * 1024;
 const HIGH_WATER = 256 * 1024; // sent to the window and not yet drawn
 const LOW_WATER = 64 * 1024;
 
+function sameDir(a, b) {
+  const left = String(a ?? '').replace(/[\\/]+$/, '');
+  const right = String(b ?? '').replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/** Folders a desktop launch often misses, including Codex, which starts Atelier with a short PATH. */
+function extraPathDirs() {
+  const home = os.homedir();
+  const dirs = [path.join(home, '.local', 'bin')];
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    dirs.push(path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd'),
+      path.join(local, 'Programs', 'Git', 'cmd'),path.join(local, 'cursor-agent'), path.join(home, 'AppData', 'Roaming', 'npm'));
+  }
+  return dirs.filter((dir) => fs.existsSync(dir));
+}
+
 // `npm start` adds variables that would leak into the shell (npm_config_prefix breaks nvm).
 function cleanEnv() {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
+    if (key.toUpperCase()==='PATH') { env.PATH=value; continue; }
     if (!/^(npm_|ELECTRON_|INIT_CWD$|NODE$)/.test(key)) env[key] = value;
   }
   const own = path.join(__dirname, '../..');
-  env.PATH = (env.PATH ?? '').split(path.delimiter)
-    .filter((p) => !p.startsWith(own) && !p.includes('node-gyp-bin')).join(path.delimiter);
+  const parts = (env.PATH ?? '').split(path.delimiter)
+    .filter((p) => p && !p.startsWith(own) && !p.includes('node-gyp-bin'));
+  for (const dir of extraPathDirs()) {
+    if (!parts.some((part) => sameDir(part, dir))) parts.unshift(dir);
+  }
+  env.PATH = parts.join(path.delimiter);
   env.TERM_PROGRAM = 'atelier';
   env.COLORTERM = 'truecolor';
   return env;
@@ -85,4 +109,4 @@ const busyCount = () => [...terms.keys()].filter(busy).length;
 
 const killAll = () => [...terms.keys()].forEach(kill);
 
-module.exports = { create, ack, write, resize, kill, killAll, busy, busyCount };
+module.exports = { has: id=>terms.has(id), create, ack, write, resize, kill, killAll, busy, busyCount, cleanEnv };

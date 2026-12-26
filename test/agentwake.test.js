@@ -45,3 +45,51 @@ test('a desktop shortcut cannot be spawned as a CLI after asynchronous discovery
   const {respond} = require('../src/main/agentwake');
   await assert.rejects(respond({kind:'codex'}, {}, async () => 'explorer.exe shell:AppsFolder'), /CLI not installed/);
 });
+
+test('reply context includes earlier turns and broadcasts but excludes unrelated and future messages',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atelier-context-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const roster=['one','two','three'].map(id=>({id}));
+  const db=(op,input)=>mail(dir,roster,op,input,dir);
+  const send=(from,to,body)=>db('send',{from,to,body}).id;
+  send('one','two','question');
+  send('two','one','answer');
+  send('three','two','unrelated');
+  send('three','@all','announcement');
+  const before=send('one','two','current');
+  send('one','two','future');
+  const context=db('context',{agent:'two',peer:'one',before});
+  assert.deepEqual(context.history.map(m=>m.body),['question','answer','announcement']);
+  assert.deepEqual(context.assignments,[]);
+});
+
+test('the responder receives send times so it can tell a fresh project report from an old one',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'atelier-fresh-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const roster=[{id:'researcher',kind:'claude'}];
+  const db=(op,input={})=>mail(dir,roster,op,input,dir);
+  db('configure',{enabled:true});
+  db('activity',{agent:'researcher',body:'Read-only project check passed'});
+  db('send',{from:'@you',to:'researcher',body:'can you access now?'});
+  let seen;
+  const worker=startWake({root:()=>dir,allowed:()=>true,agents:{readRoster:async()=>({agents:roster})},home:dir,
+    run:async(_agent,job)=>{seen=job;return 'Yes';}});
+  t.after(()=>worker.stop());
+  await worker.tick();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(seen.context.history.at(-1).body,'Read-only project check passed');
+  assert.equal(seen.context.history.at(-1).age,'less than a minute ago');
+  const {age}=require('../src/main/agentwake');
+  assert.equal(age('2026-12-26T10:00:00Z','2026-12-26T10:01:00Z'),'1 minute ago');
+  assert.equal(age('2026-12-26T07:00:00Z','2026-12-26T10:00:00Z'),'3 hours ago');
+  assert.equal(age('2026-12-23T10:00:00Z','2026-12-26T10:00:00Z'),'3 days ago');
+});
+
+test('sources are valid UTF-8 so labels do not show replacement characters',()=>{
+  const src=path.join(__dirname,'../src');
+  for(const f of fs.readdirSync(src,{recursive:true})){
+    if(!/\.(js|mjs|css|html)$/.test(f))continue;
+    const bytes=fs.readFileSync(path.join(src,f));
+    assert.doesNotThrow(()=>new TextDecoder('utf-8',{fatal:true}).decode(bytes),f);
+  }
+});

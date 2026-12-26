@@ -64,7 +64,15 @@
 .ag-filter { width: auto; height: 26px; padding: 0 12px; border: 1px solid #454545; border-radius: 13px; font-size: 12px; color: #cccccc; justify-content: center; }
 .ag-filter.on { background: #04395e; border-color: #0078d4; color: #fff; }
 .ag-jobs { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; max-height: 132px; overflow: auto; border: 1px solid #2b2b2b; border-radius: 4px; background: #252526; }
-.ag-jobs strong { position: sticky; top: 0; padding: 6px 10px 4px; background: #252526; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #a8a8a8; }
+.ag-jobs-toggle { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; margin: 0; padding: 6px 10px 4px; border: 0; background: #252526; font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #a8a8a8; text-align: left; cursor: pointer; }
+.ag-jobs-toggle:hover { color: #e0e0e0; }
+.ag-jobs-toggle:focus-visible { outline: 1px solid #7db7ec; outline-offset: -1px; }
+.ag-jobs-toggle::after { content: '▾'; font-size: 10px; line-height: 1; }
+.ag-jobs-toggle[aria-expanded=false]::after { content: '▸'; }
+.ag-queue-row {display:flex;gap:3px;align-items:center;padding-right:5px}
+.ag-queue-row .ag-job {flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.ag-chat .ag-find {flex:1 1 110px;min-width:60px;max-width:240px;background:#313131;color:inherit;border:1px solid #454545;padding:4px 8px;border-radius:3px;font-size:12px}
+.ag-chat .ag-explain {margin:6px 0;color:#9d9d9d;line-height:1.5}
 .ag-job { width: 100%; height: auto; min-height: 24px; padding: 3px 10px; text-align: left; justify-content: flex-start; font-size: 12px; border: 0; border-radius: 0; color: #cccccc; }
 .ag-job:hover { background: #2a2d2e; }
 .ag-job[data-state=failed] { color: #f2a0a0; }
@@ -116,6 +124,9 @@
 .ag-log .ag-activity { border-left:2px solid #0078d4; padding-left:10px; background:#252526; }
 .ag-activity > i,.ag-writing { color:#3794ff; margin-right:6px; }
 .ag-filters [hidden] {display:none}
+.ag-team-header { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:4px 8px 6px; }
+.ag-team-header .ag-sub { margin:0 auto 0 0; padding:0; }
+.ag-team-header .ag-restore { width:auto; max-width:100%; flex:0 1 124px; }
 .ag-provider-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(76px,34%); gap:4px; align-items:center; padding-right:8px; }
 .ag-provider-row:hover { background:#2a2d2e; }
 .ag-provider-row .ag-item { padding-right:2px; min-width:0; }
@@ -123,3 +134,14 @@
 .ag-provider:focus-visible { outline:1px solid #0078d4; }
 .ag-provider:disabled { opacity:.6; }
 @container (max-width:220px) { .ag-provider-row {grid-template-columns:1fr; padding-bottom:5px} .ag-provider {width:calc(100% - 34px);margin-left:34px} }
+
+.ag-chat-controls { min-width:0; border-bottom:1px solid #2b2b2b; padding-bottom:4px; }
+.ag-chat-summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:7px; padding:5px 4px; font-size:13px; color:#e7e7e7; }
+.ag-chat-summary::-webkit-details-marker { display:none; }
+.ag-chat-summary:hover { background:#2a2d2e; }
+.ag-chat-summary:focus-visible { outline:1px solid #0078d4; }
+.ag-chat-controls[open] .ag-chat-summary > i { transform:rotate(90deg); }
+.ag-chat-count { background:#454545; padding:0 6px; border-radius:10px; font-size:11px; }
+.ag-chat-state { margin-left:auto; color:#a8a8a8; font-size:12px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ag-chat-controls[open] .ag-chat-state,.ag-chat-controls [hidden] { display:none; }
+.ag-chat-controls .ag-jobs-toggle { flex:none; min-height:26px; }

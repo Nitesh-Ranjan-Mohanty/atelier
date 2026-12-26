@@ -77,6 +77,17 @@ function newestIn(dir, command) {
   return null;
 }
 
+function windowsCursorRoot() {
+  return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'cursor-agent');
+}
+
+/** Prefer the version folder: its cursor-agent.cmd sits beside node.exe, which the root shim does not. */
+function withCursorRuntime(file, command) {
+  if (!file || process.platform !== 'win32' || command !== 'cursor-agent') return file;
+  if (fsSync.existsSync(path.join(path.dirname(file), 'node.exe'))) return file;
+  return newestIn(path.join(windowsCursorRoot(), 'versions'), command) || file;
+}
+
 function find(command) {
   const extra = [
     path.join(os.homedir(), '.local', 'bin'),
@@ -84,14 +95,19 @@ function find(command) {
     path.join(os.homedir(), 'AppData', 'Local', 'Programs'),
     path.join(os.homedir(), 'AppData', 'Local', 'Microsoft', 'WindowsApps'),
   ];
+  if (process.platform === 'win32') extra.unshift(windowsCursorRoot());
   const dirs = [...(process.env.PATH ?? '').split(path.delimiter), ...extra];
   for (const dir of dirs) {
     const found = inDir(dir, command);
-    if (found) return found;
+    if (found) return withCursorRuntime(found, command);
   }
   if (command === 'cursor-agent') {
-    return newestIn(path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User', 'globalStorage', 'anysphere.cursor-agent-worker', 'agent-cli', '.local', 'share', 'cursor-agent', 'versions'), command)
-      || newestIn(path.join(os.homedir(), '.local', 'share', 'cursor-agent', 'versions'), command);
+    return withCursorRuntime(
+      newestIn(path.join(windowsCursorRoot(), 'versions'), command)
+        || newestIn(path.join(os.homedir(), 'AppData', 'Roaming', 'Cursor', 'User', 'globalStorage', 'anysphere.cursor-agent-worker', 'agent-cli', '.local', 'share', 'cursor-agent', 'versions'), command)
+        || newestIn(path.join(os.homedir(), '.local', 'share', 'cursor-agent', 'versions'), command),
+      command,
+    );
   }
   if (command === 'codex') {
     const packages = path.join(os.homedir(), 'AppData', 'Local', 'Packages');
@@ -193,12 +209,20 @@ function parseRoster(source) {
     seen.add(agent.id);
     unique.push(agent);
   }
-  return { title: text(data.title, 80), circus: cleanCircus(data.circus), agents: unique, problem: null };
+  const removed = [];
+  for (const [index,raw] of (Array.isArray(data.removed)?data.removed:[]).entries()) {
+    const agent=cleanAgent(raw,index);
+    if (!agent||seen.has(agent.id)) continue;
+    seen.add(agent.id);
+    removed.push({...agent,position:Number.isInteger(raw.position)?Math.max(0,raw.position):40});
+  }
+  return { removed, title: text(data.title, 80), circus: cleanCircus(data.circus), agents: unique, problem: null };
 }
 
 function serializeRoster(roster) {
   const body = {
     title: roster.title || '',
+    removed: roster.removed?.length ? roster.removed : undefined,
     circus: roster.circus ? { url: roster.circus.url, web: roster.circus.web, project: roster.circus.project, email: roster.circus.email || undefined } : undefined,
     agents: (roster.agents ?? []).map((a) => ({
       id: a.id, name: a.name, role: a.role || undefined, persona: a.persona || undefined, kind: a.kind, session: a.session || undefined,
@@ -227,7 +251,7 @@ function startCommand(agent, tools) {
 }
 
 function createAgents({ root, trusted, enabled, canRun = () => false, mailHome = undefined }) {
-  let pendingProvider = Promise.resolve();
+  let pendingRoster = Promise.resolve();
   async function rosterFile() {
     const base = root();
     if (!base) throw new Error('Open a folder first');
@@ -297,12 +321,36 @@ function createAgents({ root, trusted, enabled, canRun = () => false, mailHome =
         if (roster.problem) throw Error(roster.problem);
         return mail(base,roster.agents,'factory',{agent:'@you',input:args[0]},mailHome);
       }
-      if (op === 'provider') {
+      if (['provider','remove','restore','addPersona'].includes(op)) {
         const [id,kind]=args;
         const base=root();
-        const update=pendingProvider.then(async()=>{
+        const update=pendingRoster.then(async()=>{
           if (!base||base!==root()||!trusted()) throw Error('Open a trusted project first');
           const roster=await readRoster();
+          if (base!==root()||roster.problem) throw Error('Refresh the project roster');
+          const removed=roster.removed ??= [];
+          const position=roster.agents.findIndex(a=>a.id===id);
+          if (op==='remove') {
+            if (position<0) throw Error('Agent is no longer on this team');
+            removed.push({...roster.agents.splice(position,1)[0],position});
+            return save(roster);
+          }
+          if (op==='restore'||op==='addPersona') {
+            if (roster.agents.length>=40) throw Error('The team already has 40 agents');
+            if (position>=0) throw Error('This agent is already active');
+            if (op==='restore') {
+              const index=removed.findIndex(a=>a.id===id);
+              if(index<0)throw Error('No removed agent with that ID');
+              const [saved]=removed.splice(index,1);
+              roster.agents.splice(saved.position,0,saved);
+            } else {
+              const persona=personas.find(p=>p.id===id);
+              if(!persona||removed.some(a=>a.id===id)||[...roster.agents,...removed].some(a=>a.persona===id))throw Error('Choose an available persona');
+              const tools=discover().filter(t=>t.found); const cli=tools.find(t=>t.id==='codex')||tools.find(t=>['claude','cursor'].includes(t.id));
+              roster.agents.push({id,persona:id,name:persona.name,role:persona.role,kind:cli?.id||'codex'});
+            }
+            return save(roster);
+          }
           const agent=roster.agents.find(a=>a.id===id);
           if (!agent||agent.command||base!==root()) throw Error('Refresh the roster');
           if (agent.persona&&!['codex','claude','cursor'].includes(kind)) throw Error('CLI has no persona launcher');
@@ -310,20 +358,35 @@ function createAgents({ root, trusted, enabled, canRun = () => false, mailHome =
           agent.kind=kind;
           return save(roster);
         });
-        pendingProvider=update.then(()=>{},()=>{});
+        pendingRoster=update.then(()=>{},()=>{});
         return update;
       }
-      if (op === 'save') return save(args[0]);
-      if (['send','read','wake','retry'].includes(op)) {
+      if (op === 'save') {
+        const base=root();
+        const update=pendingRoster.then(async()=>{
+          const current=await readRoster();
+          if(base!==root()||current.problem) throw Error('Refresh the project roster');
+          const next=args[0];
+          const ids=(next.agents||[]).map((a,i)=>cleanAgent(a,i)?.id);
+          if(ids.some(id=>current.removed?.some(a=>a.id===id)))throw Error('Restore the removed agent before using its ID');
+          return save({...next,removed:current.removed});
+        });
+        pendingRoster=update.then(()=>{},()=>{});
+        return update;
+      }
+      if (['send','read','wake','retry','queue','share','attachment'].includes(op)) {
         const base = root();
         const roster = await readRoster();
         if (!base || base !== root() || !trusted()) throw new Error('Trust this folder to use project messages');
         if (roster.problem || roster.missing) throw new Error('Open a valid roster first');
+        if(op==='share')return mail(base,roster.agents,'share',{agent:'@you',item:args[0],files:args[1]},mailHome);
+        if(op==='attachment')return mail(base,roster.agents,'attachment',{id:args[0]},mailHome);
+        if (op === 'queue') return mail(base,roster.agents,'queue',{operation:args[0],keys:args[1]},mailHome);
         if (op === 'wake') return mail(base,roster.agents,'configure',{enabled:args[0] === true},mailHome);
         if (op === 'retry') return mail(base,roster.agents,'retry',{},mailHome);
-        const input = op === 'send' ? { from: '@you', to: args[0], body: args[1] } : { after: args[0] };
+        const input = op === 'send' ? { from: '@you', to: args[0], body: args[1],files:args[2] } : { after: args[0] };
         const result = mail(base, roster.agents, op, input, mailHome);
-        if (op === 'read') return {...result,wake:mail(base,[],'status',{},mailHome)};
+        if (op === 'read') return {...result,wake:mail(base,roster.agents,'status',{activeOnly:true},mailHome)};
         return result;
       }
       if (op === 'start') {

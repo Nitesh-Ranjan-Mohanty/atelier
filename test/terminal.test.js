@@ -34,6 +34,23 @@ test('environment variables are read as KEY=value', () => {
   assert.deepStrictEqual(shells.parseEnv(undefined), {});
 });
 
+test('a terminal PATH includes the Cursor CLI folder even when the app was launched without it', () => {
+  if (process.platform !== 'win32') return;
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = path.join(process.env.LOCALAPPDATA || '', 'cursor-agent');
+  if (!dir || !fs.existsSync(dir)) return;
+  const { cleanEnv } = require('../src/main/terminal');
+  const previous = process.env.PATH;
+  process.env.PATH = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  try {
+    const env = cleanEnv();
+    assert.ok(env.PATH.split(path.delimiter).some((part) => part.replace(/[\\/]+$/, '').toLowerCase() === dir.toLowerCase()), env.PATH);
+  } finally {
+    process.env.PATH = previous;
+  }
+});
+
 test('searching a terminal\'s text finds the next and the previous match, wrapping round', async () => {
   const { findIn } = await import('../src/renderer/termfind.mjs');
   const lines = ['$ npm test', 'Error: boom', 'at app.js:3', 'error again', ''];

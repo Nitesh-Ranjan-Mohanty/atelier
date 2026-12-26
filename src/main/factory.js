@@ -56,7 +56,8 @@ function factory(db,agents,actor,input,notify) {
     const priority=input.priority||'Normal';
     if(!['Urgent','High','Normal','Low'].includes(priority)) throw Error('Invalid priority');
     note=field('detail');
-    key=db.prepare('INSERT INTO factory_items(parent,title,detail,stage,priority,owner,version,updated) VALUES(?,?,?,?,?,?,1,?)')
+    key=db.prepare(`INSERT INTO factory_items(id,parent,title,detail,stage,priority,owner,version,updated)
+      VALUES((SELECT max(coalesce(max(id),0),coalesce((SELECT retired_id FROM factory_reset WHERE id=1),0))+1 FROM factory_items),?,?,?,?,?,?,1,?)`)
       .run(item?.id??null,field('title',120),note,stage,priority,owner,stamp).lastInsertRowid;
   } else {
     note=action==='start'?'Work started':field('note');

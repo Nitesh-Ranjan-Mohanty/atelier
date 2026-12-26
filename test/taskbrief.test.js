@@ -1,0 +1,33 @@
+const test=require('node:test'), assert=require('node:assert/strict');
+const {brief}=require('../src/main/taskbrief');
+const {mail}=require('../src/main/agentmail');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+test('launch is bound to the current role, ticket owner and version',()=>{
+ const t={id:3,version:2,stage:'Ready',owner:'dev',detail:'test',title:'A'};
+ const b={items:[t]},a={id:'dev',persona:'engineer',kind:'codex'};
+ assert.match(brief(b,a,3,2),/Claim the ticket/);
+ assert.throws(()=>brief(b,a,3,1));
+ assert.throws(()=>brief(b,{...a,id:'someone'},3,2));
+ t.stage='Review';
+ assert.throws(()=>brief(b,a,3,2));
+ assert.match(brief(b,{...a,persona:'manager'},3,2),/evidence/);
+ t.stage='Planned';
+ assert.match(brief(b,{...a,persona:'scrum'},3,2),/Create and assign/);
+ t.stage='Done';
+ assert.throws(()=>brief(b,a,3,2));
+});
+test('clear queue preserves running jobs and all chat history',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'acf-q-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const db=(op,args)=>mail(dir,[{id:'dev'}],op,args,dir);
+ db('configure',{enabled:true});
+ for(const body of ['one','two','three'])db('send',{from:'@you',to:'dev',body});
+ const active=db('claim');
+ const keys=db('status').jobs.map(j=>j.key);
+ assert.equal(db('queue',{operation:'dismiss',keys}),2);
+ assert.equal(db('status').jobs.length,1);
+ assert.equal(db('read').messages.length,3);
+ db('fail',{job:active});
+ db('queue',{operation:'retry',keys:[active.key]});
+ assert.equal(db('claim').key,active.key);
+});

@@ -21,6 +21,7 @@ function pages(agents,board,messages){
       t.parent?'Goal [ACF-'+t.parent+'](ACF-'+t.parent+'.md) Â· Assigned to '+who(t.owner):'Project goal',
       '## Brief',block(t.detail),'## History'];
     for(const e of board.events.filter(e=>e.item===t.id))lines.push('### '+e.stamp+' Â· '+who(e.actor)+' Â· '+title(e.action),block(e.note));
+    if(t.attachments?.length)lines.push('## Attachments',t.attachments.map(f=>'- #'+f.id+' · '+title(f.name)+' · '+who(f.author)+' · '+f.created).join('\n'));
     out.set(key+'.md',lines.join('\n\n'));
   }
   if(!board.items.length)index.push('No goals or tickets yet.');
@@ -30,6 +31,7 @@ function pages(agents,board,messages){
     const key='Chat-'+m.sent.slice(0,10)+'-'+String(Math.floor((m.id-1)/25)+1).padStart(4,'0');
     if(!groups.has(key))groups.set(key,['# Team chat Â· '+m.sent.slice(0,10),'[Team index](Index.md)']);
     groups.get(key).push('### '+m.sent.slice(11,19)+' Â· '+who(m.sender)+' â†’ '+who(m.recipient)+' Â· #'+m.id+(m.runtime?' Â· Auto-reply via '+title(m.runtime):''),block(m.body));
+    if(m.attachments?.length)groups.get(key).push(m.attachments.map(f=>'- Attachment #'+f.id+' · '+title(f.name)).join('\n'));
   }
   for(const [key,lines] of [...groups].reverse()){
     index.push('- ['+key+']('+key+'.md)');

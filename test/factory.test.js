@@ -28,3 +28,23 @@ test('goal through rework, blocked, review and close',t=>{
  assert.equal(run('dev','board').items[0].stage,'Done');
  assert.equal(mail(dir,agents,'read',{agent:'manager'},dir).messages.filter(m=>m.body.includes('Review')).length,2);
 });
+
+test('retired board IDs stay retired and agents see recent work before archived chat',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'acf-reset-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const agents=[{id:'manager',persona:'manager'}];
+ const call=(op,input)=>mail(dir,agents,op,input,dir);
+ call('send',{from:'@you',to:'manager',body:'old assignment'});
+ const db=new (require('node:sqlite').DatabaseSync)(path.join(dir,fs.readdirSync(dir).find(x=>x.endsWith('.sqlite'))));
+ db.exec("INSERT INTO factory_reset VALUES(1,1,4,'2026-12-26')");
+ db.close();
+ call('activity',{agent:'manager',body:'Project check passed'});
+ const context=call('context',{agent:'manager'});
+ assert.equal(context.boardEmpty,true);
+ assert.deepEqual(context.history.map(m=>m.id),[2]);
+ assert.equal(call('read',{latest:true}).messages[0].id,2);
+ assert.equal(call('read',{latest:true,after:0}).messages[0].id,1);
+ const goal=call('factory',{agent:'manager',input:{action:'goal',title:'New',detail:'New scope'}});
+ assert.equal(goal.id,5);
+ assert.equal(call('context',{agent:'manager'}).boardEmpty,false);
+});

@@ -296,6 +296,10 @@ Open the circuit board icon in the activity bar. **Board** shows the delivery pi
 
 Agent actions use the roster identity and the current item version. The local operator can perform any board action, recorded as You. A CLI identity is a routing label on a shared machine. Each handoff and its notifications commit together. A report needs a separate acceptance action.
 
+### Project membership
+
+In **Agents**, expand a team member and choose **Remove from this project**. Use the dropdown beside **Team** to restore the same identity or add a missing built-in persona. Removal keeps the roster entry in the project's removed list. Assigned tickets, chat history and the CLI selection survive restoration. Queued auto-replies wait until restoration. Already running CLI sessions remain open.
+
 ### Personas and CLI sessions
 
 Choose Codex, Claude Code or Cursor beside each persona. The next session uses that CLI and its role brief. Running sessions keep their current provider. Codex and Claude Code launch with the Atelier MCP server scoped to their identity. Cursor uses the local project CLI. These commands run from the project folder.
@@ -304,6 +308,14 @@ Choose Codex, Claude Code or Cursor beside each persona. The next session uses t
 - `node /path/to/atelier/bin/atelier-factory.js engineer board` reads the board. Use `--help` for ticket commands.
 - `node /path/to/atelier/bin/atelier-mail.js chat engineer 0` reads the shared conversation. Use `update engineer "Tests passed"` for progress without waking the team or `send engineer manager "Ready for review"` for a direct handoff.
 - MCP clients can launch `node /path/to/atelier/bin/atelier-mcp.js PROJECT_FOLDER AGENT_ID`. Use `list_agents`, `list_personas`, `read_chat`, `read_inbox`, `post_update`, `send_message`, `factory_board` and `factory_update`.
+
+### Team startup and design handoff
+
+Choose **Agents → Start all** to open the available Codex, Claude Code and Cursor personas in separate terminals. Review the count and provider usage before confirming. Existing sessions tracked by Atelier are skipped. The green indicator means a terminal is open. It cannot confirm provider authentication. Use **Run agent** on the assigned card for ticket-specific execution.
+
+Use the paperclip on a card or in Chat, drop files on a card or the message field, or paste an image into a message. A card accepts PNG, JPEG, WebP, GIF and PDF attachments up to 8 MB each, five per upload. Click an image for a full preview, zoom or save a copy. Ticket attachments appear in shared activity. Every file is a snapshot in the local project mailbox. Wiki pages record file references, not file contents.
+
+From the project root, Designer can run `node /path/to/atelier/bin/atelier-mail.js attach designer ACF-2 designs/mobile.png`. Replace the ticket key with a roster ID for direct delivery. The recipient can run `node /path/to/atelier/bin/atelier-mail.js download engineer 1` using the attachment ID from chat. MCP clients use `attach_design` and `read_attachment`. All shared attachments are visible to the project team.
 
 ### Chat and documentation
 

@@ -64,6 +64,7 @@ let databases;
 let mcp; // MCP servers, used directly
 let wiki; // the project's wiki pages, indexed
 let wakeService, factoryJournal;
+const taskSessions = new Map();
 let agents; // the project's agents, listed from a roster
 let parlament; // chartered members debating a motion, written up in the wiki
 let liveTests;
@@ -410,6 +411,68 @@ const handlers = {
   'mcp:run': (_e, op, ...args) => mcp.run(op, ...args),
   'wiki:run': (_e, op, ...args) => wiki.run(op, ...args),
   'agents:run': async (_e, op, ...args) => {
+    if(['preview','attachment','exportAttachment'].includes(op)){
+      const {nativeImage,dialog}=require('electron');
+      const base=root;
+      const asset=await agents.run('attachment',args[0]);
+      if(!trusted||root!==base)throw Error('Project changed');
+      const bytes=Buffer.from(asset.data);
+      if(op==='exportAttachment'){
+        const dest=await dialog.showSaveDialog(BrowserWindow.fromWebContents(_e.sender),{defaultPath:asset.name});
+        if(!dest.canceled && dest.filePath)await fs.writeFile(dest.filePath,bytes);
+        return !dest.canceled;
+      }
+      if(!asset.mime.startsWith('image/'))throw Error('Save a copy to open this document');
+      if(op==='preview'){
+        const image=nativeImage.createFromBuffer(bytes);
+        if(!image.isEmpty()){
+          const {width,height}=image.getSize();
+          if(width>480||height>340)return image.resize(width/height>480/340?{width:480}:{height:340}).toDataURL();
+        }
+      }
+      return 'data:'+asset.mime+';base64,'+bytes.toString('base64');
+    }
+    if (op==='taskSessions'||op==='runTask'||op==='openPersona') {
+      const base=root;
+      const allowed=()=>base && base===root && trusted && config.values['agents.enabled']!==false;
+      if(!allowed()) throw Error('Open a trusted project with Agents enabled');
+      const active=()=>{
+        for(const [key,s] of taskSessions) if(!terminal.has(s.terminal)) taskSessions.delete(key);
+        return [...taskSessions.values()].filter(s=>s.base===base).map(({id,agent,terminal,kind})=>({id,agent,terminal,kind}));
+      };
+      if(op==='taskSessions')return active();
+      const [id,version,agent,cols,rows,message]=args;
+      const canLaunch=()=>allowed() && config.values['terminal.enabled'] && !config.policyError && !config.locked.includes('ai.provider');
+      if(!canLaunch())throw Error('Agent terminal access is disabled');
+      const roster=await agents.readRoster();
+      if(!canLaunch())throw Error('Project changed');
+      const general=op==='openPersona';
+      const request=message!==undefined;
+      if(request&&(!general||!Number.isSafeInteger(message)||message<1))throw Error('Invalid message');
+      const person=roster.agents.find(a=>a.id===agent);
+      if(general){
+        if(id!==null||!person?.persona||person.command||person.kind!==version||!['codex','claude','cursor'].includes(person.kind))throw Error('Refresh the agent roster');
+        const cli=await require('./agents').findCli(person.kind==='cursor'?'cursor-agent':person.kind);
+        if(!cli||!path.isAbsolute(cli))throw Error('CLI unavailable');
+      }else{
+        const board=await agents.run('factory',{action:'board'});
+        require('./taskbrief').brief(board,person,id,version);
+      }
+      if(!canLaunch())throw Error('Project changed');
+      const key=JSON.stringify([base,request?'message:'+message:general?agent:id]);
+      const current=active();
+      if(request?taskSessions.has(key):current.some(s=>general?s.agent===agent:s.id===id))throw Error('This item already has an open agent terminal');
+      const node=require('./agents').find('node');
+      if(!node||!path.isAbsolute(node))throw Error('Node.js is unavailable on PATH');
+
+      const send=(channel,...values)=>!_e.sender.isDestroyed()&&_e.sender.send(channel,...values);
+      const started=terminal.create(base,cols,rows,(n,d)=>send('term:data',n,d),n=>{
+        if(taskSessions.get(key)?.terminal===n)taskSessions.delete(key);
+        send('term:exit',n);
+      },{file:node,args:[path.resolve(__dirname,'../../bin/atelier-persona.js'),agent,...(request?['--message',String(message)]:general?[]:[String(id),String(version)])],title:request?person.name+' · Chat #'+message:general?person.name+' · '+person.kind:'ACF-'+id+' · '+person.name});
+      taskSessions.set(key,{id,agent,base,kind:person.kind,terminal:started.id});
+      return started;
+    }
     if (op==='journal') {
       if (!trusted || !root || config.values['wiki.enabled']===false || config.values['agents.enabled']===false) throw Error('Open a trusted project with Wiki and Agents enabled');
       const info=require('./agentmail').mail(root,[],'journal',{enabled:args[0]});

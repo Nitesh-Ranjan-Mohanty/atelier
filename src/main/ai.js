@@ -35,6 +35,9 @@ function redact(text) {
 
 function find(command) {
   const dirs = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin')];
+  if (process.platform === 'win32') {
+    dirs.push(path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'cursor-agent'));
+  }
   const names = process.platform === 'win32' ? [`${command}.cmd`, `${command}.exe`] : [command];
   for (const dir of dirs) for (const name of names) if (dir && fsSync.existsSync(path.join(dir, name))) return path.join(dir, name);
   return null;

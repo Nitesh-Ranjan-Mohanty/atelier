@@ -1337,7 +1337,16 @@ function parlamentWindow(body, context, args) {
   const bar = el('div', { className: 'pl-navigation' });
   const board = el('button', { textContent:'Board', id:'acf-board' });
   const lane = el('div',{className:'pl-pane'});
-  const factory = createFactory(lane,window.api,()=>show('agents'));
+  const factory = createFactory(lane,window.api,()=>show('agents'),async(t,a)=>{
+    if(!await confirmBox('Open '+a.kind+' as '+a.name+' for ACF-'+t.id+'? The agent can read project files, use provider quota, update tickets and perform the requested work with normal CLI permissions.',{ok:'Run agent'}))return false;
+    let failure;
+    const session=await terminals.add(async(cols,rows)=>{
+      try{return await window.api.agents('runTask',t.id,t.version,a.id,cols,rows)}
+      catch(error){failure=error;throw error}
+    });
+    if(!session)throw failure||Error('Could not open the agent terminal');
+    return true;
+  });
   const sessions = el('button', { textContent: 'Planning' });
   const chat=el('button',{textContent:'Chat',id:'acf-chat'});
   const agents = el('button', { textContent: 'Agents', id: 'pl-agents' });
@@ -1407,10 +1416,20 @@ function agentsWindow(body, bar) {
   const agentsPanel = createAgentsPanel({
     body: content,
     api: window.api,
+    confirm: confirmBox,
     status,
     openUrl: (url) => openBrowser(url),
     openFile: (path) => openFile(path),
     ask,
+    openPersona: async (a,message)=>{
+      let failure;
+      const session=await terminals.add(async(cols,rows)=>{
+        try{return await window.api.agents('openPersona',null,a.kind,a.id,cols,rows,message)}
+        catch(e){failure=e;throw e}
+      });
+      if(!session)throw failure||Error('Could not start '+a.name);
+      if(message)terminals.show(true);
+    },
     start: async (command, title) => {
       if (settings['terminal.enabled'] === false) return status('The terminal is turned off');
       const session = await terminals.add();
